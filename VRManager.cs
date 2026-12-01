@@ -958,9 +958,12 @@ namespace BarotraumaVR
                 // are released below regardless.
                 try
                 {
-                    VrHud.Capture(__instance, graphics, spriteBatch);
-                    XrBridge.bvr_xr_overlay_hud(0);
-                    XrBridge.bvr_xr_overlay_hud(1);
+                    if (VrHud.UserVisible)
+                    {
+                        VrHud.Capture(__instance, graphics, spriteBatch);
+                        XrBridge.bvr_xr_overlay_hud(0);
+                        XrBridge.bvr_xr_overlay_hud(1);
+                    }
                 }
                 catch (Exception hudEx)
                 {
@@ -974,7 +977,8 @@ namespace BarotraumaVR
                 XrBridge.bvr_xr_release_swapchain(0);
                 XrBridge.bvr_xr_release_swapchain(1);
                 VRManager.RestoreMonitorPicture();
-                VrHud.DrawHudOnMonitor(__instance, graphics, spriteBatch);
+                if (VrHud.UserVisible)
+                    VrHud.DrawHudOnMonitor(__instance, graphics, spriteBatch);
                 xrSubmitted = true;
             }
             catch (Exception ex)

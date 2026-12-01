@@ -20,6 +20,8 @@ namespace BarotraumaVR
         private static bool bothSticksWasDown;
         private static long menuHeldSince = -1;
         private static bool menuLongFired;
+        private static long yHeldSince = -1;
+        private static bool yLongFired;
         private static FieldInfo? mouseStateField;
         private static FieldInfo? latestMouseField;
         private static ConstructorInfo? mouseCtor;
@@ -332,6 +334,29 @@ namespace BarotraumaVR
             else
             {
                 menuHeldSince = -1;
+            }
+
+            // Long Y hold shows or hides the HUD layer; a short press stays Use.
+            bool yHeld = (input.Buttons & 8) != 0; // BVR_BTN_Y
+            if (yHeld)
+            {
+                if (yHeldSince < 0)
+                {
+                    yHeldSince = now;
+                    yLongFired = false;
+                }
+                else if (!yLongFired && now - yHeldSince >= 700)
+                {
+                    yLongFired = true;
+                    VrHud.UserVisible = !VrHud.UserVisible;
+                    VRManager.Log(VrHud.UserVisible
+                        ? "[BarotraumaVR] HUD shown (long Y hides it)"
+                        : "[BarotraumaVR] HUD hidden (long Y shows it)");
+                }
+            }
+            else
+            {
+                yHeldSince = -1;
             }
         }
 
