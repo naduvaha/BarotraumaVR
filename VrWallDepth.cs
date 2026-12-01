@@ -110,7 +110,6 @@ namespace BarotraumaVR
                 harmony.Patch(drawOverlay,
                     postfix: new HarmonyMethod(typeof(VrWallDepth).GetMethod(nameof(DrawDebugOverlay_Postfix), BindingFlags.Public | BindingFlags.Static)));
                 applied = true;
-                VrHullExtrude.Apply(harmony);
                 VRManager.Log($"[VrDepth] World stereo {VrDepth.Pixels:0} px, cave {VrDepth.CaveWalls:0.00} behind hull {VrDepth.Hull:0.00}");
                 VRManager.Log("[VrWallDepth] Cave wall stereo hooked on LevelRenderer");
             }
@@ -141,9 +140,8 @@ namespace BarotraumaVR
                 if (savedShader == null)
                     return;
 
-                float dx = VrDepth.Shift(eye, TextureDepth) + VrDepth.PanShiftX(TextureDepth);
-                float dy = VrDepth.PanShiftY(TextureDepth);
-                object translation = createTranslation.Invoke(null, new object[] { dx, dy, 0f })!;
+                float dx = VrDepth.Shift(eye, TextureDepth);
+                object translation = createTranslation.Invoke(null, new object[] { dx, 0f, 0f })!;
                 shaderField.SetValue(cam, multiply.Invoke(null, new[] { savedShader, translation }));
             }
             catch (Exception ex)

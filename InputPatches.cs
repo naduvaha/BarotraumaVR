@@ -12,11 +12,14 @@ namespace BarotraumaVR
     {
         private static bool applied;
         private static bool f10WasDown;
-        private static bool f9WasDown;
-        private static object? f9Key;
+        private static bool f11WasDown;
+        private static object? f11Key;
         private static bool loggedFailure;
         private static MethodInfo? keyDown;
         private static object? f10Key;
+        private static bool bothSticksWasDown;
+        private static long menuHeldSince = -1;
+        private static bool menuLongFired;
         private static FieldInfo? mouseStateField;
         private static FieldInfo? latestMouseField;
         private static ConstructorInfo? mouseCtor;
@@ -65,7 +68,7 @@ namespace BarotraumaVR
                 }
 
                 f10Key = Enum.Parse(keysType, "F10");
-                f9Key = Enum.Parse(keysType, "F9");
+                f11Key = Enum.Parse(keysType, "F11");
                 BindMouse(playerInputType);
                 BindStick(harmony);
                 BindWindowActive(harmony);
@@ -74,7 +77,7 @@ namespace BarotraumaVR
                 var postfix = typeof(InputPatches).GetMethod(nameof(Update_Postfix), BindingFlags.Public | BindingFlags.Static);
                 harmony.Patch(updateMethod, prefix: new HarmonyMethod(prefix), postfix: new HarmonyMethod(postfix));
                 applied = true;
-                VRManager.Log("[BarotraumaVR] F10 toggles VR, F9 toggles first person");
+                VRManager.Log("[BarotraumaVR] F10 toggles VR, F11 recenters. First person belongs to Barotrauma 3D (F8/F7)");
             }
             catch (Exception ex)
             {
@@ -102,19 +105,20 @@ namespace BarotraumaVR
                 }
                 f10WasDown = down;
 
-                if (f9Key != null)
+                if (f11Key != null)
                 {
-                    var f9 = (bool)keyDown.Invoke(null, new[] { f9Key })!;
-                    if (f9 && !f9WasDown)
+                    var f11 = (bool)keyDown.Invoke(null, new[] { f11Key })!;
+                    if (f11 && !f11WasDown && VRManager.IsVRActive)
                     {
-                        VRManager.Log("[BarotraumaVR] F9 detected - toggling first person");
-                        VrFirstPerson.Toggle();
+                        VRManager.Log("[BarotraumaVR] F11 detected - recentering VR");
+                        VrLayout.RequestRecenter();
                     }
-                    f9WasDown = f9;
+                    f11WasDown = f11;
                 }
 
                 WritePointer(latestOnly: false);
                 VrStick.Sample();
+                SampleControllerCombos();
             }
             catch (Exception ex)
             {
@@ -238,7 +242,11 @@ namespace BarotraumaVR
 
         private static void WritePointer(bool latestOnly)
         {
-            if (!VRManager.IsVRActive || !VrPointer.HasPoint || mouseCtor == null || latestMouseField == null)
+            if (!VRManager.IsVRActive || mouseCtor == null || latestMouseField == null)
+                return;
+            // In 3D the mouse only exists on the HUD panel. Off the panel the buttons
+            // still get written released, or a click started on the panel would stick.
+            if (!VrPointer.HasPoint && !Vr3D.StereoActive)
                 return;
 
             try
@@ -252,13 +260,16 @@ namespace BarotraumaVR
 
                 bool grip = false;
                 bool trigger = false;
-                XrBridge.bvr_xr_get_input(out var input);
-                if (input.Hands != null && input.Hands.Length > 1)
+                if (VrPointer.HasPoint)
                 {
-                    grip = input.Hands[1].Squeeze >= 0.55f;
-                    trigger = input.Hands[1].Trigger >= 0.55f;
+                    XrBridge.bvr_xr_get_input(out var input);
+                    if (input.Hands != null && input.Hands.Length > 1)
+                    {
+                        grip = input.Hands[1].Squeeze >= 0.55f && !Vr3D.StereoActive;
+                        trigger = input.Hands[1].Trigger >= 0.55f;
+                    }
                 }
-                var left = (trigger || grip || VrPointer.LeftDown) ? buttonPressed : buttonReleased;
+                var left = (trigger || grip || (VrPointer.HasPoint && VrPointer.LeftDown)) ? buttonPressed : buttonReleased;
                 var middle = VrPointer.MiddleDown ? buttonPressed : buttonReleased;
                 var right = VrPointer.RightDown ? buttonPressed : buttonReleased;
                 var args = mouseCtor.GetParameters().Length == 8
@@ -276,6 +287,51 @@ namespace BarotraumaVR
                     VRManager.Log($"[BarotraumaVR] Pointer write failed: {ex.Message}");
                     loggedPointerError = true;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Controller chords that work in both 2D and 3D VR:
+        /// both stick clicks together recenter the view; holding Menu for a
+        /// second toggles Barotrauma 3D (same as its F8).
+        /// </summary>
+        private static void SampleControllerCombos()
+        {
+            if (!VRManager.IsVRActive)
+                return;
+
+            XrBridge.bvr_xr_get_input(out var input);
+            var hands = input.Hands;
+            if (hands == null || hands.Length < 2)
+                return;
+
+            bool bothSticks = hands[0].StickClick != 0 && hands[1].StickClick != 0;
+            if (bothSticks && !bothSticksWasDown)
+            {
+                VRManager.Log("[BarotraumaVR] Both sticks - recentering VR");
+                VrLayout.RequestRecenter();
+            }
+            bothSticksWasDown = bothSticks;
+
+            bool menu = (input.Buttons & 16) != 0; // BVR_BTN_MENU
+            long now = Environment.TickCount64;
+            if (menu)
+            {
+                if (menuHeldSince < 0)
+                {
+                    menuHeldSince = now;
+                    menuLongFired = false;
+                }
+                else if (!menuLongFired && now - menuHeldSince >= 900)
+                {
+                    menuLongFired = true;
+                    VRManager.Log("[BarotraumaVR] Long Menu press - toggling Barotrauma 3D");
+                    Vr3D.Toggle3D();
+                }
+            }
+            else
+            {
+                menuHeldSince = -1;
             }
         }
 

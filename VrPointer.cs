@@ -4,14 +4,15 @@ using System.Numerics;
 namespace BarotraumaVR
 {
     /// <summary>
-    /// Right-controller aim ray against a plane in front of the headset.
-    /// The hit is projected through the right eye and becomes a window pixel.
-    /// The game image is copied 1:1 into the top-left of the eye texture, so the
-    /// pixel lines up with that picture rather than the center of the view.
+    /// Right-controller aim ray becomes the window mouse position.
+    /// 2D: the ray is cast onto the panorama sphere; the window wraps the arc, so a
+    /// direction inside the arc is exactly one window pixel, the same math the
+    /// native sphere shader uses. Outside the arc the point clamps to the edge.
+    /// 3D: the ray is intersected with the HUD panel in front of the player; only
+    /// panel hits move the mouse, so in-world aim never clicks the interface.
     /// </summary>
     public static class VrPointer
     {
-        private const float PlaneDistance = 2f;
         private const float Pressed = 0.55f;
 
         public static bool HasPoint { get; private set; }
@@ -25,8 +26,9 @@ namespace BarotraumaVR
 
         public static void Update(XrBridge.FrameInfo frame)
         {
+            HasPoint = false;
             var views = frame.Views;
-            if (views == null || views.Length < 2)
+            if (views == null || views.Length < 2 || frame.ViewsValid == 0)
                 return;
 
             XrBridge.bvr_xr_get_input(out var input);
@@ -38,22 +40,29 @@ namespace BarotraumaVR
             if (hand < 0)
                 return;
 
+            bool stereo3d = Vr3D.StereoActive;
             LeftDown = hands[hand].Trigger >= Pressed;
-            MiddleDown = (input.Buttons & 1) != 0;
+            // A is the middle mouse in 2D; in 3D it swims up and stays off the mouse.
+            MiddleDown = !stereo3d && (input.Buttons & 1) != 0;
             RightDown = false;
 
-            var eye = views[1];
-            if (!TryHit(eye, hands[hand], out float pixelX, out float pixelY))
+            var aimPos = new Vector3(hands[hand].AimPosition.X, hands[hand].AimPosition.Y, hands[hand].AimPosition.Z);
+            var aimDir = VrLayout.Forward(hands[hand].AimOrientation);
+
+            bool hit = stereo3d
+                ? TryPanel(aimPos, aimDir, out float px, out float py)
+                : TrySphere(aimDir, out px, out py);
+            if (!hit)
                 return;
 
-            X = (int)pixelX;
-            Y = (int)pixelY;
+            X = (int)px;
+            Y = (int)py;
             HasPoint = true;
 
             if (!logged)
             {
                 logged = true;
-                VRManager.Log($"[BarotraumaVR] Pointer {X}, {Y} from {(hand == 1 ? "right" : "left")} controller");
+                VRManager.Log($"[BarotraumaVR] Pointer {X}, {Y} from {(hand == 1 ? "right" : "left")} controller ({(stereo3d ? "panel" : "sphere")})");
             }
         }
 
@@ -63,60 +72,70 @@ namespace BarotraumaVR
             logged = false;
         }
 
-        private static bool TryHit(XrBridge.View eye, XrBridge.Hand hand, out float pixelX, out float pixelY)
+        /// <summary>
+        /// The same mapping as the native sphere shader: recentered direction,
+        /// yaw = atan2(x, -z), pitch = asin(y), uv = (0.5 + yaw/arcH, 0.5 - pitch/arcV).
+        /// </summary>
+        private static bool TrySphere(Vector3 aimDir, out float pixelX, out float pixelY)
         {
             pixelX = 0;
             pixelY = 0;
-
-            var eyePos = new Vector3(eye.Position.X, eye.Position.Y, eye.Position.Z);
-            var eyeRot = new Quaternion(eye.Orientation.X, eye.Orientation.Y, eye.Orientation.Z, eye.Orientation.W);
-            var aimPos = new Vector3(hand.AimPosition.X, hand.AimPosition.Y, hand.AimPosition.Z);
-            var aimRot = new Quaternion(hand.AimOrientation.X, hand.AimOrientation.Y, hand.AimOrientation.Z, hand.AimOrientation.W);
-
-            var headForward = Vector3.Transform(new Vector3(0f, 0f, -1f), eyeRot);
-            var aimForward = Vector3.Transform(new Vector3(0f, 0f, -1f), aimRot);
-            float denom = Vector3.Dot(aimForward, headForward);
-            if (MathF.Abs(denom) < 0.0001f)
-                return false;
-
-            var planePoint = eyePos + headForward * PlaneDistance;
-            float t = Vector3.Dot(planePoint - aimPos, headForward) / denom;
-            if (t < 0f)
-                return false;
-
-            var hit = aimPos + aimForward * t;
-            var viewHit = Vector3.Transform(hit - eyePos, Quaternion.Inverse(eyeRot));
-            if (viewHit.Z >= -0.05f)
-                return false;
-
-            float xTan = viewHit.X / -viewHit.Z;
-            float yTan = viewHit.Y / -viewHit.Z;
-            float tanL = MathF.Tan(eye.FieldOfView.Left);
-            float tanR = MathF.Tan(eye.FieldOfView.Right);
-            float tanU = MathF.Tan(eye.FieldOfView.Up);
-            float tanD = MathF.Tan(eye.FieldOfView.Down);
-            float spanX = tanR - tanL;
-            float spanY = tanU - tanD;
-            if (MathF.Abs(spanX) < 0.0001f || MathF.Abs(spanY) < 0.0001f)
-                return false;
-
-            float u = (xTan - tanL) / spanX;
-            float v = (yTan - tanD) / spanY;
 
             int width = GamePixels("GraphicsWidth");
             int height = GamePixels("GraphicsHeight");
             if (width <= 0 || height <= 0)
                 return false;
 
-            XrBridge.bvr_xr_get_info(out var info);
-            XrBridge.bvr_xr_get_picture_rect(out int rx, out int ry, out int rw, out int rh);
-            if (info.RecommendedWidth <= 0 || info.RecommendedHeight <= 0 || rw <= 0 || rh <= 0)
+            float aspect = (float)height / width;
+            float arcH = VrLayout.MathHelper.ToRadiansCompat(VrLayout.ArcHorizontalDeg);
+            float arcV = arcH * aspect;
+
+            var r = VrLayout.Rotate(VrLayout.Center, aimDir);
+            float yaw = VrLayout.YawOf(r);
+            float pitch = VrLayout.PitchOf(r);
+
+            float u = 0.5f + yaw / arcH;
+            float v = 0.5f - pitch / arcV;
+            // The picture edge clamps a little beyond the window; further out the blur
+            // continuation is not interactive and the mouse stays where it was.
+            if (u < -0.1f || u > 1.1f || v < -0.1f || v > 1.1f)
                 return false;
 
-            float eyeX = u * info.RecommendedWidth;
-            float eyeY = (1f - v) * info.RecommendedHeight;
-            pixelX = (eyeX - rx) / rw * width;
-            pixelY = (eyeY - ry) / rh * height;
+            pixelX = Math.Clamp(u, 0f, 1f) * (width - 1);
+            pixelY = Math.Clamp(v, 0f, 1f) * (height - 1);
+            return true;
+        }
+
+        /// <summary>Ray against the HUD panel, same rectangle the native panel shader draws.</summary>
+        private static bool TryPanel(Vector3 aimPos, Vector3 aimDir, out float pixelX, out float pixelY)
+        {
+            pixelX = 0;
+            pixelY = 0;
+
+            int width = GamePixels("GraphicsWidth");
+            int height = GamePixels("GraphicsHeight");
+            if (width <= 0 || height <= 0)
+                return false;
+
+            var right = VrLayout.PanelRightDir;
+            var up = VrLayout.PanelUpDir;
+            var normal = Vector3.Cross(right, up);
+            float denom = Vector3.Dot(aimDir, normal);
+            if (MathF.Abs(denom) < 0.0001f)
+                return false;
+
+            float t = Vector3.Dot(VrLayout.PanelCenterPos - aimPos, normal) / denom;
+            if (t <= 0f)
+                return false;
+
+            var h = aimPos + aimDir * t - VrLayout.PanelCenterPos;
+            float u = Vector3.Dot(h, right) / (2f * VrLayout.PanelHalfWidth) + 0.5f;
+            float v = 0.5f - Vector3.Dot(h, up) / (2f * VrLayout.PanelHalfHeight);
+            if (u < 0f || u > 1f || v < 0f || v > 1f)
+                return false;
+
+            pixelX = u * (width - 1);
+            pixelY = v * (height - 1);
             return true;
         }
 

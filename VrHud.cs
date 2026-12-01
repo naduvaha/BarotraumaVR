@@ -27,7 +27,6 @@ namespace BarotraumaVR
         private static MethodInfo? drawTexture;
         private static MethodInfo? drawHud;
         private static MethodInfo? guiDraw;
-        private static MethodInfo? drawCursor;
         private static MethodInfo? sessionDraw;
         private static MethodInfo? indicators;
         private static ConstructorInfo? vector2Ctor;
@@ -69,7 +68,7 @@ namespace BarotraumaVR
                 PatchByName(harmony, "Barotrauma.InteractionLabelManager", "DrawLabels", skip);
                 PatchByName(harmony, "Barotrauma.Item", "DrawHUD", skip);
                 applied = true;
-                VRManager.Log("[VrHud] HUD and interaction draws are skipped in first person");
+                VRManager.Log("[VrHud] HUD draws are kept out of the eye pictures and drawn on their own layer");
             }
             catch (Exception ex)
             {
@@ -79,16 +78,10 @@ namespace BarotraumaVR
 
         public static bool SkipPrefix()
         {
-            if (failed)
-                return true;
-            if (SkipWorld)
-                return false;
-            if (VrFirstPerson.Active && !VrFirstPerson.HudVisible)
-                return false;
-            return true;
+            return failed || !SkipWorld;
         }
 
-        public static void Capture(object gameScreen, object graphics, object spriteBatch, bool cursorOnly = false)
+        public static void Capture(object gameScreen, object graphics, object spriteBatch)
         {
             if (failed || gameScreen == null || graphics == null || spriteBatch == null)
                 return;
@@ -104,10 +97,7 @@ namespace BarotraumaVR
                 clear!.Invoke(graphics, new[] { transparent });
 
                 begin!.Invoke(spriteBatch, new[] { deferred, nonPremultiplied, sampler, null, scissor, null, null });
-                if (cursorOnly)
-                    DrawGameCursor(spriteBatch);
-                else
-                    DrawHudCalls(gameScreen, spriteBatch);
+                DrawHudCalls(gameScreen, spriteBatch);
                 end!.Invoke(spriteBatch, null);
 
                 setRenderTarget.Invoke(graphics, new object?[] { null });
@@ -119,7 +109,7 @@ namespace BarotraumaVR
                 if (!loggedReady)
                 {
                     loggedReady = true;
-                    VRManager.Log($"[VrHud] Panel {rtW}x{rtH} composited over the diorama, not inside it");
+                    VRManager.Log($"[VrHud] HUD {rtW}x{rtH} drawn on its own layer, not inside the world");
                 }
             }
             catch (Exception ex)
@@ -132,8 +122,7 @@ namespace BarotraumaVR
 
         public static void DrawHudOnMonitor(object gameScreen, object graphics, object spriteBatch)
         {
-            bool cursorOnly = VrFirstPerson.Active && !VrFirstPerson.HudVisible;
-            if ((!VrFirstPerson.HudVisible && !cursorOnly) || failed || gameScreen == null || spriteBatch == null)
+            if (failed || gameScreen == null || spriteBatch == null)
                 return;
 
             try
@@ -141,10 +130,7 @@ namespace BarotraumaVR
                 if (!Ensure(graphics, spriteBatch, gameScreen) || begin == null || end == null)
                     return;
                 begin.Invoke(spriteBatch, new[] { deferred, nonPremultiplied, sampler, null, scissor, null, null });
-                if (cursorOnly)
-                    DrawGameCursor(spriteBatch);
-                else
-                    DrawHudCalls(gameScreen, spriteBatch);
+                DrawHudCalls(gameScreen, spriteBatch);
                 end.Invoke(spriteBatch, null);
             }
             catch (Exception ex)
@@ -174,24 +160,6 @@ namespace BarotraumaVR
 
             if (guiDraw != null && cam != null)
                 guiDraw.Invoke(null, new[] { cam, spriteBatch });
-        }
-
-        private static void DrawGameCursor(object spriteBatch)
-        {
-            try
-            {
-                if (drawCursor == null)
-                {
-                    drawCursor = Find("Barotrauma.GUI")?.GetMethod("DrawCursor", BindingFlags.NonPublic | BindingFlags.Static);
-                    if (drawCursor == null)
-                        return;
-                }
-                drawCursor.Invoke(null, new[] { spriteBatch });
-            }
-            catch (Exception ex)
-            {
-                VRManager.Log($"[VrHud] Cursor draw failed: {ex.GetType().Name}: {ex.Message}");
-            }
         }
 
         private static bool Ensure(object graphics, object spriteBatch, object gameScreen)
@@ -356,7 +324,7 @@ namespace BarotraumaVR
             return null;
         }
 
-        private static IntPtr TexturePointer(object texture)
+        internal static IntPtr TexturePointer(object texture)
         {
             for (var type = texture.GetType(); type != null; type = type.BaseType)
             {

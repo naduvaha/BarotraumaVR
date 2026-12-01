@@ -70,6 +70,22 @@ namespace BarotraumaVR
             public uint ApiMinor;
         }
 
+        /// <summary>
+        /// How the picture is presented, matches native BvrLayout.
+        /// mode 0: 2D panorama sphere. mode 1: per-eye 3D images, HUD on a flat panel.
+        /// </summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Layout
+        {
+            public int Mode;
+            public Quat Recenter;
+            public float ArcH, ArcV;
+            public Vec3 PanelCenter;
+            public Vec3 PanelRight;
+            public Vec3 PanelUp;
+            public float PanelHalfW, PanelHalfH;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         public struct Hand
         {
@@ -124,6 +140,12 @@ namespace BarotraumaVR
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int bvr_xr_end_frame();
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void bvr_xr_set_layout(in Layout layout);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int bvr_xr_copy_texture_to_acquired(int eyeIndex, IntPtr texture);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int bvr_xr_copy_source_to_acquired(int eyeIndex);

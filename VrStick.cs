@@ -100,7 +100,9 @@ namespace BarotraumaVR
 
         public static void SetState_Postfix(object __instance)
         {
-            if (!VRManager.IsVRActive || inputTypeField == null || heldField == null)
+            // In Barotrauma 3D camera mode the emulated gamepad drives the
+            // character instead; vanilla movement keys would double the input.
+            if (!VRManager.IsVRActive || Vr3D.StereoActive || inputTypeField == null || heldField == null)
                 return;
 
             int type = Convert.ToInt32(inputTypeField.GetValue(__instance));

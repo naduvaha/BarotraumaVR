@@ -25,10 +25,6 @@ namespace BarotraumaVR
         private static int currentEyeIndex = -1; // -1 = not rendering VR, 0 = left eye, 1 = right eye
         private static int drawMapBatch;
         private static int caveBatch;
-        private static bool billboardBatch;
-        private static bool loggedBillboard;
-        private static FieldInfo? batchListField;
-        private static FieldInfo? batchCountField;
         private static readonly HashSet<string> seenCallers = new();
 
         /// <summary>
@@ -97,7 +93,6 @@ namespace BarotraumaVR
                 var prefix = CreatePrefix(nullableMatrix);
                 VRManager.Log("[VrSpriteBatchPatch] Applying Harmony patch...");
                 harmony.Patch(targetMethod, prefix: new HarmonyMethod(prefix));
-                PatchBillboard(harmony, spriteBatchType);
                 patchApplied = true;
                 lastStatus = "[VrSpriteBatchPatch] SpriteBatch.Begin patched successfully";
                 VRManager.Log(lastStatus);
@@ -132,95 +127,6 @@ namespace BarotraumaVR
             currentEyeIndex = eyeIndex;
             drawMapBatch = 0;
             caveBatch = 0;
-            billboardBatch = false;
-        }
-
-        private static void PatchBillboard(Harmony harmony, Type spriteBatchType)
-        {
-            var itemType = spriteBatchType.Assembly.GetType("Microsoft.Xna.Framework.Graphics.SpriteBatchItem");
-            var batcherType = spriteBatchType.Assembly.GetType("Microsoft.Xna.Framework.Graphics.SpriteBatcher");
-            if (itemType != null)
-                VrFirstPerson.BindBillboard(itemType);
-
-            if (batcherType != null)
-            {
-                batchListField = batcherType.GetField("_batchItemList", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                batchCountField = batcherType.GetField("_batchItemCount", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                var drawBatch = batcherType.GetMethod("DrawBatch", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                var prefix = typeof(VrSpriteBatchPatch).GetMethod(nameof(DrawBatch_Prefix), BindingFlags.Public | BindingFlags.Static);
-                if (drawBatch != null && prefix != null)
-                {
-                    harmony.Patch(drawBatch, prefix: new HarmonyMethod(prefix));
-                    VRManager.Log("[VrSpriteBatchPatch] First-person billboards on SpriteBatcher.DrawBatch");
-                    return;
-                }
-            }
-
-            if (itemType == null)
-            {
-                VRManager.Log("[VrSpriteBatchPatch] SpriteBatchItem was not found");
-                return;
-            }
-
-            var postfix = typeof(VrSpriteBatchPatch).GetMethod(nameof(Billboard_Postfix), BindingFlags.Public | BindingFlags.Static);
-            int patched = 0;
-            foreach (var method in itemType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
-            {
-                if (method.Name != "Set" || method.IsAbstract)
-                    continue;
-                harmony.Patch(method, postfix: new HarmonyMethod(postfix));
-                patched++;
-            }
-            VRManager.Log(patched > 0
-                ? $"[VrSpriteBatchPatch] First-person billboards on {patched} SpriteBatchItem.Set"
-                : "[VrSpriteBatchPatch] SpriteBatchItem.Set was not found");
-        }
-
-        public static void DrawBatch_Prefix(object __instance)
-        {
-            if (!billboardBatch || __instance == null || batchListField == null)
-                return;
-
-            int n = batchCountField != null ? Convert.ToInt32(batchCountField.GetValue(__instance)) : int.MaxValue;
-            object? list = batchListField.GetValue(__instance);
-            int done = 0;
-            if (list is Array arr)
-            {
-                int m = Math.Min(n, arr.Length);
-                for (int i = 0; i < m; i++)
-                {
-                    object? item = arr.GetValue(i);
-                    if (item == null)
-                        continue;
-                    VrFirstPerson.BillboardSprite(item);
-                    done++;
-                }
-            }
-            else if (list is System.Collections.IList ilist)
-            {
-                int m = Math.Min(n, ilist.Count);
-                for (int i = 0; i < m; i++)
-                {
-                    object? item = ilist[i];
-                    if (item == null)
-                        continue;
-                    VrFirstPerson.BillboardSprite(item);
-                    done++;
-                }
-            }
-
-            if (!loggedBillboard && done > 0)
-            {
-                loggedBillboard = true;
-                VRManager.Log($"[VrSpriteBatchPatch] Billboarded {done} sprites along the corridor");
-            }
-        }
-
-        public static void Billboard_Postfix(object __instance)
-        {
-            if (!billboardBatch)
-                return;
-            VrFirstPerson.BillboardSprite(__instance);
         }
 
         /// <summary>
@@ -229,7 +135,6 @@ namespace BarotraumaVR
         /// </summary>
         public static object? ReplacementOrNull(object? current)
         {
-            billboardBatch = false;
             if (!VRManager.IsVRActive || currentEyeIndex < 0 || currentEyeIndex > 1)
                 return null;
 
@@ -262,13 +167,9 @@ namespace BarotraumaVR
                     return null;
 
                 float dx = VrDepth.Shift(currentEyeIndex, layer.Depth);
-                // First person: the camera already pans with the head; near layers take
-                // more of the pan back so depth planes separate as the head moves.
-                dx += VrDepth.PanShiftX(layer.Depth);
-                float dy = VrDepth.PanShiftY(layer.Depth);
-                if (dx == 0f && dy == 0f)
+                if (dx == 0f)
                     return null;
-                var shifted = CreateXnaMatrix(ReadMatrix(matrixObj) * System.Numerics.Matrix4x4.CreateTranslation(dx, dy, 0f));
+                var shifted = CreateXnaMatrix(ReadMatrix(matrixObj) * System.Numerics.Matrix4x4.CreateTranslation(dx, 0f, 0f));
                 return Activator.CreateInstance(typeof(Nullable<>).MakeGenericType(matrixType), shifted);
             }
             catch (Exception ex)

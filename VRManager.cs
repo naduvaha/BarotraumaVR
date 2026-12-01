@@ -48,6 +48,7 @@ namespace BarotraumaVR
         public static bool IsVRActive => isVRActive;
         public static bool XrBridgeReady => xrBridgeInitialized;
         public static bool StereoReady => stereoRendererInitialized;
+        internal static Harmony? HarmonyInstance => harmonyInstance;
 
         /// <summary>
         /// Initialize VR system - apply Harmony patches and set up OpenXR bridge.
@@ -78,7 +79,7 @@ namespace BarotraumaVR
                     VrWallDepth.Apply(harmonyInstance);
                     VrHud.Apply(harmonyInstance);
                     VrSuitVision.Apply(harmonyInstance);
-                    VrFirstPerson.Apply(harmonyInstance);
+                    Vr3D.Apply(harmonyInstance);
             }
         }
 
@@ -248,7 +249,7 @@ namespace BarotraumaVR
                 VrWallDepth.Apply(harmonyInstance);
                 VrHud.Apply(harmonyInstance);
                 VrSuitVision.Apply(harmonyInstance);
-                VrFirstPerson.Apply(harmonyInstance);
+                Vr3D.Apply(harmonyInstance);
             }
 
             isVRActive = true;
@@ -649,7 +650,7 @@ namespace BarotraumaVR
             isVRActive = false;
             SetRunInBackground(false);
             VrHud.SkipWorld = false;
-            VrFirstPerson.OnVrDisabled();
+            VrLayout.Reset();
             GameScreenPatches.CancelPendingFrame();
             GameScreenPatches.ResetControllerLog();
             Log("[BarotraumaVR] VR disabled - back to flat screen");
@@ -696,6 +697,7 @@ namespace BarotraumaVR
         private static bool hudNeutral;
         private static bool xrPending;
         private static bool xrSubmitted;
+        private static bool xrBegan;
         private static bool loggedHudOverlayFailure;
         private static object? activeScreen;
         private static object? savedPosition;
@@ -711,6 +713,7 @@ namespace BarotraumaVR
             XrBridge.bvr_xr_end_frame();
             xrPending = false;
             xrSubmitted = false;
+            xrBegan = false;
         }
 
         /// <summary>
@@ -741,6 +744,9 @@ namespace BarotraumaVR
             xrSubmitted = false;
             if (VRManager.StereoReady)
                 VrStereoRenderer.UpdateFrame(frameInfo);
+            Vr3D.Retry(VRManager.HarmonyInstance);
+            VrLayout.Push(frameInfo);
+            Vr3D.UpdateHeadset(frameInfo);
             VrPointer.Update(frameInfo);
             NoteControllers();
             if (frameInfo.FrameIndex <= 5)
@@ -756,7 +762,9 @@ namespace BarotraumaVR
             {
                 if (!xrSubmitted)
                 {
-                    if (XrBridge.bvr_xr_begin_frame() != 0)
+                    if (!xrBegan && XrBridge.bvr_xr_begin_frame() != 0)
+                        xrBegan = true;
+                    if (xrBegan)
                     {
                         CopyEye(0);
                         CopyEye(1);
@@ -774,6 +782,7 @@ namespace BarotraumaVR
                 XrBridge.bvr_xr_end_frame();
                 xrPending = false;
                 xrSubmitted = false;
+                xrBegan = false;
                 VrHud.SkipWorld = false;
                 VrSpriteBatchPatch.SetCurrentEye(-1);
             }
@@ -804,22 +813,36 @@ namespace BarotraumaVR
                 xrSubmitted = false;
                 if (VRManager.StereoReady)
                     VrStereoRenderer.UpdateFrame(fallback);
+                Vr3D.Retry(VRManager.HarmonyInstance);
+                VrLayout.Push(fallback);
+                Vr3D.UpdateHeadset(fallback);
                 VrPointer.Update(fallback);
             }
 
             VrWallDepth.Retry();
             VrSuitVision.Retry();
-            VrFirstPerson.Retry();
-            VrFirstPerson.PrepareFrame();
-            VrFirstPerson.HideGameHud();
             VrLevelProbe.SampleOncePerLevel();
+            Vr3D.FrameSubmitted = false;
 
             activeScreen = __instance;
             hudNeutral = false;
             VrHud.SkipWorld = true;
             VrHud.Retry();
-            VrDualPassRenderer.BeginDualPass(__instance);
-            cameraShifted = ShiftCamera(__instance, -EyeParallax);
+
+            if (Vr3D.StereoActive)
+            {
+                // Barotrauma 3D renders the world. The eyes are copied out of its
+                // render target inside DrawMap, so the frame must be open already.
+                // The vanilla 2D world is still drawn underneath for the monitor.
+                if (!xrBegan && XrBridge.bvr_xr_begin_frame() != 0)
+                    xrBegan = true;
+                cameraShifted = false;
+            }
+            else
+            {
+                VrDualPassRenderer.BeginDualPass(__instance);
+                cameraShifted = ShiftCamera(__instance, -EyeParallax);
+            }
 
             if (!hasLoggedFirstFrame)
             {
@@ -869,67 +892,81 @@ namespace BarotraumaVR
                 return;
             }
 
-            VrDualPassRenderer.EndDualPass(__instance);
+            bool stereo3d = Vr3D.StereoActive;
+            if (!stereo3d)
+                VrDualPassRenderer.EndDualPass(__instance);
 
-            if (XrBridge.bvr_xr_begin_frame() == 0)
+            if (!xrBegan && XrBridge.bvr_xr_begin_frame() == 0)
             {
                 VrHud.SkipWorld = false;
                 RestoreCamera(__instance);
-                VrFirstPerson.RestoreGameHud();
                 VRManager.Log("[BarotraumaVR] xrBeginFrame failed");
                 return;
             }
+            xrBegan = true;
 
             try
             {
-                VrSuitVision.PrepareCopy(graphics);
-                CopyEye(0);
-                if (cameraShifted && GameDraw != null)
+                if (stereo3d)
                 {
-                    ShiftCamera(__instance, EyeParallax);
-                    VrSpriteBatchPatch.SetCurrentEye(1);
-                    hudNeutral = false;
-                    VrHud.SkipWorld = true;
-                    inSecondEye = true;
-                    VrSuitVision.PrepareCopy(graphics);
-                    GameDraw.Invoke(__instance, new[] { deltaTime, graphics, spriteBatch });
-                    VrSuitVision.PrepareCopy(graphics);
-                    CopyEye(1);
+                    // The stereo eyes were copied out of the Barotrauma 3D render
+                    // target inside DrawMap. If that pass did not run (menu round end,
+                    // vanilla mode flicker), the flat backbuffer keeps the headset lit.
+                    if (!Vr3D.FrameSubmitted)
+                    {
+                        // An eye the 3D pass already filled stays untouched:
+                        // acquiring its swapchain again would deadlock the frame.
+                        if (!Vr3D.EyeCopied(0))
+                            CopyEye(0);
+                        if (!Vr3D.EyeCopied(1))
+                            CopyEye(1);
+                    }
                 }
                 else
                 {
                     VrSuitVision.PrepareCopy(graphics);
-                    CopyEye(1);
+                    CopyEye(0);
+                    if (cameraShifted && GameDraw != null)
+                    {
+                        ShiftCamera(__instance, EyeParallax);
+                        VrSpriteBatchPatch.SetCurrentEye(1);
+                        hudNeutral = false;
+                        VrHud.SkipWorld = true;
+                        inSecondEye = true;
+                        VrSuitVision.PrepareCopy(graphics);
+                        GameDraw.Invoke(__instance, new[] { deltaTime, graphics, spriteBatch });
+                        VrSuitVision.PrepareCopy(graphics);
+                        CopyEye(1);
+                    }
+                    else
+                    {
+                        VrSuitVision.PrepareCopy(graphics);
+                        CopyEye(1);
+                    }
                 }
 
                 VrHud.SkipWorld = false;
                 VrSpriteBatchPatch.SetCurrentEye(-1);
                 NeutralizeHud();
-                VrFirstPerson.RestoreGameHud();
                 VRManager.SaveMonitorPicture();
-                bool showHud = VrFirstPerson.HudVisible;
-                bool showCursor = VrFirstPerson.Active && !showHud;
-                if (showHud || showCursor)
+                // The HUD overlay must never take the frame down with it:
+                // an exception here used to skip release_swapchain, the
+                // images stayed acquired forever and the headset froze on
+                // a stale picture. It has its own catch and the swapchains
+                // are released below regardless.
+                try
                 {
-                    // The HUD overlay must never take the frame down with it:
-                    // an exception here used to skip release_swapchain, the
-                    // images stayed acquired forever and the headset froze on
-                    // a stale picture. It has its own catch and the swapchains
-                    // are released below regardless.
-                    try
+                    VrHud.Capture(__instance, graphics, spriteBatch);
+                    XrBridge.bvr_xr_overlay_hud(0);
+                    XrBridge.bvr_xr_overlay_hud(1);
+                }
+                catch (Exception hudEx)
+                {
+                    if (!loggedHudOverlayFailure)
                     {
-                        VrHud.Capture(__instance, graphics, spriteBatch, cursorOnly: showCursor);
-                        XrBridge.bvr_xr_overlay_hud(0);
-                        XrBridge.bvr_xr_overlay_hud(1);
-                    }
-                    catch (Exception hudEx)
-                    {
-                        if (!loggedHudOverlayFailure)
-                        {
-                            loggedHudOverlayFailure = true;
-                            var inner = hudEx.InnerException ?? hudEx;
-                            VRManager.Log($"[BarotraumaVR] HUD overlay failed (world picture unaffected): {inner.GetType().Name}: {inner.Message}");
-                        }
+                        loggedHudOverlayFailure = true;
+                        var inner = hudEx.InnerException ?? hudEx;
+                        VRManager.Log($"[BarotraumaVR] HUD overlay failed (world picture unaffected): {inner.GetType().Name}: {inner.Message}");
                     }
                 }
                 XrBridge.bvr_xr_release_swapchain(0);
@@ -949,7 +986,6 @@ namespace BarotraumaVR
                 VrHud.SkipWorld = false;
                 VrSpriteBatchPatch.SetCurrentEye(-1);
                 RestoreCamera(__instance);
-                VrFirstPerson.RestoreGameHud();
             }
 
             frameCount++;
