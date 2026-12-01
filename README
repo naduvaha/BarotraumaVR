@@ -1,10 +1,10 @@
 # BarotraumaVR
 
-OpenXR VR mod for [Barotrauma](https://store.steampowered.com/app/602960/Barotrauma/). The game keeps its 2D camera and round logic. The headset gets a separate stereo picture with depth, controllers, and a first-person room view.
+OpenXR VR mod for [Barotrauma](https://store.steampowered.com/app/602960/Barotrauma/), with soft integration for the **Barotrauma 3D** workshop mod. Two ways to play in the headset: the classic 2D round wrapped in a spherical panorama around you, or true first-person stereo 3D when Barotrauma 3D is installed.
 
-**Status:** 0.1.0-alpha for Barotrauma **1.13.4.0** (Windows). Expect bugs.
+**Status:** 0.2.0-alpha for Barotrauma **1.15.33.2** (Windows). Expect bugs.
 
-Steam Workshop: *(https://steamcommunity.com/sharedfiles/filedetails/?id=3821543323)*  
+Steam Workshop: <https://steamcommunity.com/sharedfiles/filedetails/?id=3821543323>
 Author: [Naduvaha](https://github.com/Naduvaha)
 
 <!-- Support: -->
@@ -18,62 +18,66 @@ https://www.donationalerts.com/r/steyferstaili
 ## Features
 
 - Stereo OpenXR output (SteamVR, Meta Quest Link, Virtual Desktop, …)
+- **Spherical panorama in 2D**: the round picture wraps around you and continues past its edges — no black void
 - Depth on the 2D world: rooms, walls, machines, item thickness
-- HUD composited separately from the stereo world
-- **F10** toggles VR
-- **F9** first person: ortho camera zooms to the hull you are in (not a 3D corridor)
-- In first person the vanilla HUD is hidden; **A** shows it; real UIs (lockers, terminals, health, pause) still open when used
+- **Barotrauma 3D integration (soft, optional)**: with the 3D mod's camera mode on, the headset switches to true stereo 3D — head-driven camera, per-eye rendering, controllers as a gamepad. Works without the 3D mod too (2D only)
+- **Unified controller bindings** — same buttons do the same thing in 2D and 3D, rebindable in the mod settings (Settings → Modifications → BarotraumaVR → VR Controller)
+- **Smart HUD**: hidden by default except interaction prompts; opens itself when you use a device or container; hold Y to force it
+- **Laser pointer** with haptic blip on interactive items (configurable)
+- **Aim assist in 3D**: doors, hatches and items focus when the beam passes near them — both controllers work
+- **Auto-opening hatches**: climbing a ladder opens the hatch on your way and closes it behind you
+- Ladders and swimming are look-directed: push the stick while looking up or down
+- Crew orders: hold the middle-mouse binding (A) to open the order radial, steer with the beam
+- HUD floats on its own panel in 3D and on the panorama sphere in 2D
 - PC window mirrors the headset for OBS
 - If SteamVR is already running, the mod binds to it instead of stealing the headset via Meta OpenXR
+- No LuaCs required — uses the vanilla 1.15+ plugin system
 
 ## Requirements
 
-- Barotrauma 1.13.4.0, Windows
-- [Lua Cs For Barotrauma](https://steamcommunity.com/sharedfiles/filedetails/?id=2559634234)
-- A VR headset and an OpenXR runtime
+- Barotrauma 1.15.33.2, Windows
+- A VR headset and an OpenXR runtime (SteamVR, Meta Quest Link, Virtual Desktop)
+- Optional: the [Barotrauma 3D](https://steamcommunity.com/sharedfiles/filedetails/?id=3847199015) workshop mod for stereo first-person 3D
 
 ## Install
 
-1. Subscribe to Lua Cs For Barotrauma, then BarotraumaVR (Workshop) **or** copy `LocalMods/BarotraumaVR` into the game’s `LocalMods` folder.
-2. Main menu → Mods → enable both, Lua Cs above BarotraumaVR.
+1. Subscribe to BarotraumaVR (Workshop) **or** copy `LocalMods/BarotraumaVR` into the game's `LocalMods` folder.
+2. Main menu → Mods → enable it.
 3. Restart if asked.
 4. Start a round, put the headset on, press **F10**.
 
 ## Controls
 
-Left hand moves the character. Right hand points at the picture like a mouse.
-
 **Keyboard**
 - **F10** — VR on / off
-- **F9** — first person (zoom to your room) / third person diorama
+- **F11** — recenter the VR view
+- **F8 / F7** — Barotrauma 3D's own keys (3D on/off, first/third person); this mod never touches them
 
-**Left controller**
-- **Stick** — move. Up / down also climb and swim
-- **Stick click** — run
-- **Trigger** — crouch
-- **Grip** — ragdoll
-- **Y** — use / interact
-- **X** — deselect / let go
+**Controller chords**
+- **Both stick clicks together** — recenter
+- **Hold Menu for a second** — toggle Barotrauma 3D (same as F8)
 
-**Right controller**
-- **Aim** — cursor on the picture
-- **Trigger** — mouse click. Double tap picks the inventory item under the cursor
-- **Grip** — mouse click (same as trigger)
-- **Stick click** — drop item
-- **A** — in first person: show / hide the full vanilla HUD
-- **B** — health window
-
-В F9 ванильный HUD скрыт. **A** возвращает его. Шкафы, терминалы, здоровье, приказы и пауза открываются сами, когда ими пользуешься.
-
-**Клавиатура:** F10 — VR, F9 — первое / третье лицо.  
-**Левый:** стик — ходьба (вверх/вниз лестницы), клик стика — бег, триггер — присед, грип — рэгдолл, Y — использовать, X — отпустить.  
-**Правый:** прицел — курсор, триггер — клик (двойной — слот инвентаря), грип — тоже клик, клик стика — выбросить, A — HUD в F9, B — здоровье.
+**Unified scheme (both modes, rebindable)**
+- **Left stick** — move; **click** — run
+- **Right stick left/right** — smooth turn (3D; in 2D the view follows the head)
+- **Right trigger** — mouse click in 2D / shoot in 3D
+- **Left trigger** — crouch in 2D / aim in 3D
+- **Y** — use / interact; hold — force the full HUD
+- **X** — select
+- **B** — deselect
+- **Right grip** — health window
+- **Left grip** — ragdoll
+- **Right stick click** — drop item
+- **A** — middle mouse: hold to open the crew order radial, steer with the beam
+- **Menu** — info tab
+- Point at the **HUD panel** and pull the trigger to click interface elements
 
 ## Tips
 
 - Start SteamVR / your OpenXR app **before** F10.
 - Quit Barotrauma **and** DedicatedServer before replacing DLLs, or the files stay locked.
 - Client-side picture only. The round is still normal 2D Barotrauma.
+- 3D stereo renders the scene twice per frame — expect a performance cost in big outposts.
 
 ## Repo layout
 
