@@ -4,10 +4,7 @@ using HarmonyLib;
 
 namespace BarotraumaVR
 {
-    /// <summary>
-    /// Reads F10 from PlayerInput.Update. Lua's Hook.Patch cannot resolve this
-    /// client type from the server script, so the patch is applied in C#.
-    /// </summary>
+    /// <summary>Reads F10 from PlayerInput.Update via C# patch.</summary>
     public static class InputPatches
     {
         private static bool applied;
@@ -87,6 +84,50 @@ namespace BarotraumaVR
             }
         }
 
+        /// <summary>Win32 raw key state, independent of window focus.</summary>
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        private static bool RawKeyDown(object key)
+        {
+            try
+            {
+                int vk = Convert.ToInt32(key);
+                return vk > 0 && (GetAsyncKeyState(vk) & 0x8000) != 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Keybind check preferring focus-proof raw state.</summary>
+        private static bool BindingDown(object keybind, object fallbackKey)
+        {
+            if (keybind != null)
+            {
+                try
+                {
+                    var binding = keybind.GetType().GetProperty("Binding")?.GetValue(keybind);
+                    if (binding != null)
+                    {
+                        // KeyOrMouse.Key is field, MouseButton property.
+                        var bt = binding.GetType();
+                        var key = bt.GetField("Key")?.GetValue(binding) ?? bt.GetProperty("Key")?.GetValue(binding);
+                        if (key != null && RawKeyDown(key))
+                            return true;
+                        var mb = binding.GetType().GetProperty("MouseButton")?.GetValue(binding);
+                        if (mb != null && Convert.ToInt32(mb) == 0)
+                            return false;
+                        var isDown = binding.GetType().GetMethod("IsDown", Type.EmptyTypes);
+                        return isDown != null && (bool)isDown.Invoke(binding, null);
+                    }
+                }
+                catch { }
+            }
+            return RawKeyDown(fallbackKey) || (keyDown != null && (bool)keyDown.Invoke(null, new[] { fallbackKey }));
+        }
+
         public static void Update_Prefix()
         {
             WritePointer(latestOnly: true);
@@ -96,23 +137,24 @@ namespace BarotraumaVR
         {
             try
             {
+                VrPad.Sample();
                 if (keyDown == null || f10Key == null)
                     return;
 
-                var down = (bool)keyDown.Invoke(null, new[] { f10Key })!;
+                bool down = BindingDown(VrSettings.ToggleVRKey, f10Key);
                 if (down && !f10WasDown)
                 {
-                    VRManager.Log("[BarotraumaVR] F10 detected - toggling VR!");
+                    VRManager.Log("[BarotraumaVR] Toggle VR key detected - toggling VR!");
                     VRManager.ToggleVR();
                 }
                 f10WasDown = down;
 
                 if (f11Key != null)
                 {
-                    var f11 = (bool)keyDown.Invoke(null, new[] { f11Key })!;
+                    bool f11 = BindingDown(VrSettings.RecenterVRKey, f11Key);
                     if (f11 && !f11WasDown && VRManager.IsVRActive)
                     {
-                        VRManager.Log("[BarotraumaVR] F11 detected - recentering VR");
+                        VRManager.Log("[BarotraumaVR] Recenter key detected - recentering VR");
                         VrLayout.RequestRecenter();
                     }
                     f11WasDown = f11;
@@ -120,6 +162,7 @@ namespace BarotraumaVR
 
                 WritePointer(latestOnly: false);
                 VrStick.Sample();
+                VrHatch.Update();
                 SampleControllerCombos();
             }
             catch (Exception ex)
@@ -246,8 +289,7 @@ namespace BarotraumaVR
         {
             if (!VRManager.IsVRActive || mouseCtor == null || latestMouseField == null)
                 return;
-            // In 3D the mouse only exists on the HUD panel. Off the panel the buttons
-            // still get written released, or a click started on the panel would stick.
+            // In 3D buttons release off-panel, or clicks stick.
             if (!VrPointer.HasPoint && !Vr3D.StereoActive)
                 return;
 
@@ -293,9 +335,7 @@ namespace BarotraumaVR
         }
 
         /// <summary>
-        /// Controller chords that work in both 2D and 3D VR:
-        /// both stick clicks together recenter the view; holding Menu for a
-        /// second toggles Barotrauma 3D (same as its F8).
+        /// Controller chords: both clicks recenter, Menu toggles 3D.
         /// </summary>
         private static void SampleControllerCombos()
         {
@@ -336,7 +376,7 @@ namespace BarotraumaVR
                 menuHeldSince = -1;
             }
 
-            // Long Y hold shows or hides the HUD layer; a short press stays Use.
+            // Long Y toggles HUD; short press stays Use.
             bool yHeld = (input.Buttons & 8) != 0; // BVR_BTN_Y
             if (yHeld)
             {

@@ -7,20 +7,13 @@ using XnaMatrix = Microsoft.Xna.Framework.Matrix;
 namespace BarotraumaVR
 {
     /// <summary>
-    /// VR-only zoom-out: while VR is on, the world renders at Zoom * Factor, so
-    /// the panorama carries a wider slice of the level instead of stretching the
-    /// same pixels over a bigger arc. Flat-screen play is untouched.
-    ///
-    /// The game's own zoom logic (smoothing, mouse wheel, input) keeps working in
-    /// unscaled units; the scaling is applied to the two render matrices after
-    /// UpdateTransform, so picking, aiming and eye shifts stay consistent - they
-    /// all read the same camera matrices. WorldView (the culling rectangle) is
-    /// inflated to match, otherwise geometry at the wider edges would be culled.
+    /// VR zoom-out: world renders smaller, showing more level.
+    /// Scaling applies after UpdateTransform; culling rect inflated.
     /// </summary>
     internal static class VrZoom
     {
-        /// <summary>Effective world scale in VR: smaller = more area visible. 0.7 ≈ +43% area.</summary>
-        public static float Factor = 0.7f;
+        /// <summary>VR world scale: smaller shows more area.</summary>
+        public static float Factor => VrSettings.ZoomFactorValue;
 
         private static bool applied;
         private static FieldInfo? transformField;
@@ -72,9 +65,7 @@ namespace BarotraumaVR
 
         private static void UpdateTransform_Postfix(object __instance)
         {
-            // Never in Barotrauma 3D camera mode: there the camera belongs to the
-            // 3D renderer (its own zoom/position logic), and scaling the 2D
-            // matrices only corrupts the HUD and inventory drawn through them.
+            // Never in 3D mode: the camera belongs there.
             if (!VRManager.IsVRActive || Vr3D.StereoActive || MathF.Abs(Factor - 1f) < 0.001f)
                 return;
             try
@@ -90,8 +81,7 @@ namespace BarotraumaVR
                     resY = res.Y;
                 }
 
-                // Scale the render matrices about the screen center: uniform screen-space
-                // scaling commutes with the camera rotation and equals a true zoom-out.
+                // Scale render matrices about screen center.
                 float cx = resX * 0.5f;
                 float cy = resY * 0.5f;
                 var adjust = XnaMatrix.CreateTranslation(-cx, -cy, 0f)
@@ -103,7 +93,7 @@ namespace BarotraumaVR
                 if (shaderTransformField!.GetValue(__instance) is XnaMatrix st)
                     shaderTransformField.SetValue(__instance, st * adjust);
 
-                // Inflate the culling rectangle so geometry in the wider area is not culled.
+                // Inflate culling rectangle for wider area.
                 if (worldViewProp!.GetValue(__instance) is Rectangle view)
                 {
                     float effZoom = zoom * Factor;

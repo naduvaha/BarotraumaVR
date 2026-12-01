@@ -4,16 +4,12 @@ using HarmonyLib;
 
 namespace BarotraumaVR
 {
-    /// <summary>
-    /// HUD is not part of the stereo world. Both eyes share one unshifted panel
-    /// composited onto the diorama picture after the world copy.
-    /// </summary>
+    /// <summary>HUD overlay: unshifted panel composited after world copy.</summary>
     internal static class VrHud
     {
         public static bool SkipWorld { get; set; }
 
-        /// <summary>Long-Y toggle: when false the HUD layer is neither captured nor overlaid.
-        /// Hidden by default - long Y brings it up when needed.</summary>
+        /// <summary>Long-Y toggle: HUD captured when true.</summary>
         public static bool UserVisible = false;
 
         private static Harmony? pendingHarmony;
@@ -43,6 +39,10 @@ namespace BarotraumaVR
         private static PropertyInfo? controlledProp;
         private static PropertyInfo? sessionProp;
         private static PropertyInfo? camProp;
+        private static MethodInfo? labelDraw;
+        private static PropertyInfo? showLabelsProp;
+        private static PropertyInfo? viewTargetProp;
+        private static PropertyInfo? selectedItemProp;
 
         public static void Retry()
         {
@@ -147,6 +147,21 @@ namespace BarotraumaVR
         {
             object? cam = camProp?.GetValue(gameScreen);
             object? controlled = controlledProp?.GetValue(null);
+
+            // Hidden HUD keeps labels; devices show all.
+            if (!UserVisible)
+            {
+                bool deviceOpen = false;
+                try { deviceOpen = controlled != null && selectedItemProp?.GetValue(controlled) != null; } catch { }
+                if (!deviceOpen)
+                {
+                    // 2D only: stereo labels float at wrong depth.
+                    if (!Vr3D.StereoActive && labelDraw != null && controlled != null && cam != null && viewTargetProp?.GetValue(controlled) == null)
+                        labelDraw.Invoke(null, new[] { spriteBatch, cam, controlled });
+                    return;
+                }
+            }
+
             if (controlled != null && drawHud != null && cam != null)
             {
                 var args = drawHud.GetParameters();
@@ -164,6 +179,22 @@ namespace BarotraumaVR
 
             if (guiDraw != null && cam != null)
                 guiDraw.Invoke(null, new[] { cam, spriteBatch });
+        }
+
+        private static bool ShouldShowLabels(object controlled)
+        {
+            try
+            {
+                if (showLabelsProp?.GetValue(controlled) is bool show && !show)
+                    return false;
+                if (viewTargetProp?.GetValue(controlled) != null)
+                    return false;
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
         }
 
         private static bool Ensure(object graphics, object spriteBatch, object gameScreen)
@@ -235,6 +266,11 @@ namespace BarotraumaVR
                 sessionProp = gameMain?.GetProperty("GameSession", BindingFlags.Public | BindingFlags.Static);
                 camProp = gameScreen.GetType().GetProperty("Cam");
                 indicators = gameScreen.GetType().GetMethod("DrawPositionIndicators", BindingFlags.NonPublic | BindingFlags.Instance);
+                labelDraw = Find("Barotrauma.InteractionLabelManager")?.GetMethod("DrawLabels",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                showLabelsProp = character?.GetProperty("ShowInteractionLabels", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                viewTargetProp = character?.GetProperty("ViewTarget", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                selectedItemProp = character?.GetProperty("SelectedItem", BindingFlags.Public | BindingFlags.Instance);
 
                 bound = true;
                 if (setRenderTarget == null || clear == null || begin == null || end == null || transparent == null)

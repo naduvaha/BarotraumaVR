@@ -20,10 +20,7 @@ namespace BarotraumaVR
 
 namespace BarotraumaVR
 {
-    /// <summary>
-    /// Main VR manager - coordinates VR session lifecycle and rendering.
-    /// Inspired by CasualtyVR's architecture but adapted for MonoGame/Barotrauma.
-    /// </summary>
+    /// <summary>Main VR manager: session lifecycle and rendering.</summary>
     public static class VRManager
     {
         private static Harmony? harmonyInstance;
@@ -50,10 +47,7 @@ namespace BarotraumaVR
         public static bool StereoReady => stereoRendererInitialized;
         internal static Harmony? HarmonyInstance => harmonyInstance;
 
-        /// <summary>
-        /// Initialize VR system - apply Harmony patches and set up OpenXR bridge.
-        /// Called by ACsMod.Mod.Load()
-        /// </summary>
+        /// <summary>Initialize VR: Harmony patches and OpenXR bridge.</summary>
         public static void Initialize()
         {
             if (harmonyInstance == null)
@@ -71,7 +65,7 @@ namespace BarotraumaVR
             }
 
             isInitialized = true;
-            // Server script starts first and may not see client types. Retry until the hooks stick.
+            // Server script starts first; retry until hooks stick.
             if (harmonyInstance != null)
             {
                     InputPatches.Apply(harmonyInstance);
@@ -107,13 +101,11 @@ namespace BarotraumaVR
             }
             catch
             {
-                // The debug console is not up yet during early load.
+                // Debug console unavailable during early load.
             }
         }
 
-        /// <summary>
-        /// Apply Harmony patches to intercept Barotrauma's rendering.
-        /// </summary>
+        /// <summary>Apply Harmony patches to rendering.</summary>
         private static void ApplyPatches()
         {
             if (harmonyInstance == null)
@@ -205,9 +197,7 @@ namespace BarotraumaVR
             return null;
         }
 
-        /// <summary>
-        /// Enable VR rendering (F10 toggle in CasualtyVR style).
-        /// </summary>
+        /// <summary>Enable VR rendering.</summary>
         public static void EnableVR()
         {
             if (!isInitialized)
@@ -235,10 +225,9 @@ namespace BarotraumaVR
                 stereoRendererInitialized = true;
             }
 
-            // Do not create eye render targets or call bvr_xr_submit_stereo here.
-            // Those pointers are not ID3D11Texture2D, and xrWaitSwapchainImage waits forever.
+            // No eye targets here: those pointers are wrong.
 
-            // Startup runs before MonoGame is visible. GraphicsDevice proves it is loaded now.
+            // GraphicsDevice proves MonoGame finished loading.
             if (harmonyInstance == null)
             {
                 Log("[VrSpriteBatchPatch] Harmony instance is null, cannot patch SpriteBatch.Begin");
@@ -259,9 +248,7 @@ namespace BarotraumaVR
             Console.WriteLine("[BarotraumaVR] VR enabled - look at your headset!");
         }
 
-        /// <summary>
-        /// Initialize OpenXR bridge with MonoGame GraphicsDevice.
-        /// </summary>
+        /// <summary>Initialize OpenXR bridge with GraphicsDevice.</summary>
         private static bool InitializeXrBridge()
         {
             try
@@ -288,8 +275,7 @@ namespace BarotraumaVR
                     return false;
                 }
 
-                // GraphicsDevice is inherited from Microsoft.Xna.Framework.Game.
-                // GraphicsDeviceManager is a static property, not an instance field.
+                // GraphicsDeviceManager is a static property.
                 var gdProp = gameMainType.GetProperty("GraphicsDevice", BindingFlags.Public | BindingFlags.Instance);
                 graphicsDevice = gdProp?.GetValue(gameMainInstance);
                 if (graphicsDevice == null)
@@ -320,7 +306,7 @@ namespace BarotraumaVR
 
                 PreferSteamVrRuntime();
 
-                // bvr_xr_init takes an ID3D11Texture2D* and queries the device from it.
+                // bvr_xr_init queries the device from the texture.
                 string error;
                 bool success = XrBridge.Initialize(backBuffer, out error);
 
@@ -349,11 +335,7 @@ namespace BarotraumaVR
             }
         }
 
-        /// <summary>
-        /// If SteamVR is already running, bind OpenXR to it so Meta/Oculus
-        /// does not steal the headset and close SteamVR.
-        /// Leaves XR_RUNTIME_JSON alone when the user already set one.
-        /// </summary>
+        /// <summary>Bind OpenXR to running SteamVR when present.</summary>
         private static void PreferSteamVrRuntime()
         {
             string? existing = Environment.GetEnvironmentVariable("XR_RUNTIME_JSON");
@@ -436,10 +418,7 @@ namespace BarotraumaVR
             return null;
         }
 
-        /// <summary>
-        /// Get D3D11 device pointer from MonoGame GraphicsDevice.
-        /// This is platform-specific and may need adjustment.
-        /// </summary>
+        /// <summary>D3D11 device pointer from MonoGame GraphicsDevice.</summary>
         private static IntPtr GetD3D11DevicePointer(object graphicsDevice)
         {
             try
@@ -464,10 +443,7 @@ namespace BarotraumaVR
             }
         }
 
-        /// <summary>
-        /// SharpDX swapchain backbuffer. The native bridge calls GetDevice on this texture.
-        /// The managed wrapper is kept alive so the COM pointer stays valid.
-        /// </summary>
+        /// <summary>SharpDX backbuffer; wrapper kept alive.</summary>
         private static IntPtr GetBackBufferPointer(object graphicsDevice)
         {
             try
@@ -513,10 +489,7 @@ namespace BarotraumaVR
             }
         }
 
-        /// <summary>
-        /// HUD capture switches the render target and D3D11 discards the backbuffer.
-        /// Keep a copy so the PC window can show the same picture as the headset.
-        /// </summary>
+        /// <summary>Backbuffer copy keeps the PC window live.</summary>
         internal static void SaveMonitorPicture()
         {
             try
@@ -639,9 +612,7 @@ namespace BarotraumaVR
             }
         }
 
-        /// <summary>
-        /// Disable VR rendering, return to flat mode.
-        /// </summary>
+        /// <summary>Disable VR rendering, return to flat.</summary>
         public static void DisableVR()
         {
             if (!isVRActive)
@@ -658,9 +629,7 @@ namespace BarotraumaVR
             Log("[BarotraumaVR] VR disabled - back to flat screen");
         }
 
-        /// <summary>
-        /// Toggle VR on/off.
-        /// </summary>
+        /// <summary>Toggle VR on/off.</summary>
         public static void ToggleVR()
         {
             if (isVRActive)
@@ -684,10 +653,7 @@ namespace BarotraumaVR
         }
     }
 
-    /// <summary>
-    /// Harmony patches for GameScreen.Draw().
-    /// Intercepts rendering to inject VR stereo rendering.
-    /// </summary>
+    /// <summary>Harmony patches for GameScreen.Draw.</summary>
     public static class GameScreenPatches
     {
         private static int frameCount = 0;
@@ -718,10 +684,7 @@ namespace BarotraumaVR
             xrBegan = false;
         }
 
-        /// <summary>
-        /// OpenXR wait/end must wrap every Game.Draw, not only GameScreen.
-        /// Leaving a round without xrEndFrame is what froze the headset on the menu.
-        /// </summary>
+        /// <summary>OpenXR wait/end wraps every Game.Draw.</summary>
         public static void Game_Draw_Prefix()
         {
             if (!VRManager.IsVRActive || !VRManager.XrBridgeReady || inSecondEye)
@@ -790,10 +753,7 @@ namespace BarotraumaVR
             }
         }
 
-        /// <summary>
-        /// Called before GameScreen.Draw() - prepare for VR rendering if active.
-        /// F10 is handled by InputPatches on PlayerInput.Update.
-        /// </summary>
+        /// <summary>Before Draw: prepare VR rendering when active.</summary>
         public static void Draw_Prefix(object __instance)
         {
             if (!VRManager.IsVRActive || !VRManager.XrBridgeReady || inSecondEye)
@@ -833,9 +793,7 @@ namespace BarotraumaVR
 
             if (Vr3D.StereoActive)
             {
-                // Barotrauma 3D renders the world. The eyes are copied out of its
-                // render target inside DrawMap, so the frame must be open already.
-                // The vanilla 2D world is still drawn underneath for the monitor.
+                // Barotrauma 3D renders; vanilla world continues underneath.
                 if (!xrBegan && XrBridge.bvr_xr_begin_frame() != 0)
                     xrBegan = true;
                 cameraShifted = false;
@@ -884,9 +842,7 @@ namespace BarotraumaVR
                 VRManager.Log("[BarotraumaVR] Controllers not tracked yet. Wake the controllers and look at the play space.");
         }
 
-        /// <summary>
-        /// Called after GameScreen.Draw() - copy this eye, draw the other, then end the VR frame.
-        /// </summary>
+        /// <summary>After Draw: copy eye, draw other, end frame.</summary>
         public static void Draw_Postfix(object __instance, double deltaTime, object graphics, object spriteBatch)
         {
             if (!VRManager.IsVRActive || !VRManager.XrBridgeReady || inSecondEye)
@@ -911,13 +867,10 @@ namespace BarotraumaVR
             {
                 if (stereo3d)
                 {
-                    // The stereo eyes were copied out of the Barotrauma 3D render
-                    // target inside DrawMap. If that pass did not run (menu round end,
-                    // vanilla mode flicker), the flat backbuffer keeps the headset lit.
+                    // Stereo eyes come from the 3D render target.
                     if (!Vr3D.FrameSubmitted)
                     {
-                        // An eye the 3D pass already filled stays untouched:
-                        // acquiring its swapchain again would deadlock the frame.
+                        // Eyes already filled by 3D stay untouched.
                         if (!Vr3D.EyeCopied(0))
                             CopyEye(0);
                         if (!Vr3D.EyeCopied(1))
@@ -951,19 +904,15 @@ namespace BarotraumaVR
                 VrSpriteBatchPatch.SetCurrentEye(-1);
                 NeutralizeHud();
                 VRManager.SaveMonitorPicture();
-                // The HUD overlay must never take the frame down with it:
-                // an exception here used to skip release_swapchain, the
-                // images stayed acquired forever and the headset froze on
-                // a stale picture. It has its own catch and the swapchains
-                // are released below regardless.
+                // HUD overlay exceptions must never freeze the frame.
                 try
                 {
-                    if (VrHud.UserVisible)
-                    {
-                        VrHud.Capture(__instance, graphics, spriteBatch);
-                        XrBridge.bvr_xr_overlay_hud(0);
-                        XrBridge.bvr_xr_overlay_hud(1);
-                    }
+                    // Capture always runs: hidden layer carries interaction labels.
+                    VrHud.Capture(__instance, graphics, spriteBatch);
+                    XrBridge.bvr_xr_overlay_hud(0);
+                    XrBridge.bvr_xr_overlay_hud(1);
+                    XrBridge.bvr_xr_overlay_laser(0);
+                    XrBridge.bvr_xr_overlay_laser(1);
                 }
                 catch (Exception hudEx)
                 {
@@ -1054,10 +1003,7 @@ namespace BarotraumaVR
             }
         }
 
-        /// <summary>
-        /// Inventory and the HUD sample the camera while they draw. Put the camera
-        /// back before that, so both eyes share one flat interface.
-        /// </summary>
+        /// <summary>Restore shared flat camera before interface drawing.</summary>
         public static void NeutralizeHud()
         {
             if (hudNeutral || savedPosition == null || activeScreen == null)

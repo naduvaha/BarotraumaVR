@@ -4,12 +4,8 @@ using System.Numerics;
 namespace BarotraumaVR
 {
     /// <summary>
-    /// Right-controller aim ray becomes the window mouse position.
-    /// 2D: the ray is cast onto the panorama sphere; the window wraps the arc, so a
-    /// direction inside the arc is exactly one window pixel, the same math the
-    /// native sphere shader uses. Outside the arc the point clamps to the edge.
-    /// 3D: the ray is intersected with the HUD panel in front of the player; only
-    /// panel hits move the mouse, so in-world aim never clicks the interface.
+    /// Controller aim ray becomes the mouse position.
+    /// 2D casts onto sphere; 3D hits panel.
     /// </summary>
     public static class VrPointer
     {
@@ -23,10 +19,15 @@ namespace BarotraumaVR
         public static bool RightDown { get; private set; }
 
         private static bool logged;
+        private static Vector3 smoothedDir;
+        private static bool smoothedValid;
+        private static int smoothedHand;
 
         public static void Update(XrBridge.FrameInfo frame)
         {
             HasPoint = false;
+            // Beam recomputed below; invalid input goes dark.
+            XrBridge.bvr_xr_set_laser(0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f);
             var views = frame.Views;
             if (views == null || views.Length < 2 || frame.ViewsValid == 0)
                 return;
@@ -42,16 +43,51 @@ namespace BarotraumaVR
 
             bool stereo3d = Vr3D.StereoActive;
             LeftDown = hands[hand].Trigger >= Pressed;
-            // A is the middle mouse in 2D; in 3D it swims up and stays off the mouse.
-            MiddleDown = !stereo3d && (input.Buttons & 1) != 0;
+            // Middle mouse: hold to open crew orders.
+            MiddleDown = VrPad.Down(VrPad.PadAction.MiddleClick);
             RightDown = false;
 
             var aimPos = new Vector3(hands[hand].AimPosition.X, hands[hand].AimPosition.Y, hands[hand].AimPosition.Z);
             var aimDir = VrLayout.Forward(hands[hand].AimOrientation);
 
-            bool hit = stereo3d
-                ? TryPanel(aimPos, aimDir, out float px, out float py)
-                : TrySphere(aimDir, out px, out py);
+            // Exponential filter swallows controller tremor, follows swings.
+            if (stereo3d)
+            {
+                if (!smoothedValid || smoothedHand != hand)
+                {
+                    smoothedDir = aimDir;
+                    smoothedHand = hand;
+                    smoothedValid = true;
+                }
+                else
+                {
+                    float dot = Vector3.Dot(smoothedDir, aimDir);
+                    float alpha = dot > 0.995f ? 0.45f : 0.8f; // heavy tremor filtering, fast on real swings
+                    smoothedDir = Vector3.Normalize(Vector3.Lerp(smoothedDir, aimDir, alpha));
+                }
+                aimDir = smoothedDir;
+            }
+            else
+            {
+                smoothedValid = false;
+            }
+
+            float px, py, hitT;
+            bool hit;
+            if (stereo3d)
+            {
+                hit = TryPanel(aimPos, aimDir, out px, out py, out hitT);
+            }
+            else
+            {
+                hit = TrySphere(aimDir, out px, out py);
+                hitT = 3f;
+            }
+
+            // Beam and vibration only over real GUI components.
+            bool interactive = hit && MouseHasGui();
+            UpdateLaser(aimPos, aimDir, hand, interactive, hit, hitT);
+
             if (!hit)
                 return;
 
@@ -72,10 +108,7 @@ namespace BarotraumaVR
             logged = false;
         }
 
-        /// <summary>
-        /// The same mapping as the native sphere shader: recentered direction,
-        /// yaw = atan2(x, -z), pitch = asin(y), uv = (0.5 + yaw/arcH, 0.5 - pitch/arcV).
-        /// </summary>
+        /// <summary>Same mapping as the native sphere shader.</summary>
         private static bool TrySphere(Vector3 aimDir, out float pixelX, out float pixelY)
         {
             pixelX = 0;
@@ -96,8 +129,7 @@ namespace BarotraumaVR
 
             float u = 0.5f + yaw / arcH;
             float v = 0.5f - pitch / arcV;
-            // The picture edge clamps a little beyond the window; further out the blur
-            // continuation is not interactive and the mouse stays where it was.
+            // Picture edge clamps slightly beyond the window.
             if (u < -0.1f || u > 1.1f || v < -0.1f || v > 1.1f)
                 return false;
 
@@ -106,11 +138,12 @@ namespace BarotraumaVR
             return true;
         }
 
-        /// <summary>Ray against the HUD panel, same rectangle the native panel shader draws.</summary>
-        private static bool TryPanel(Vector3 aimPos, Vector3 aimDir, out float pixelX, out float pixelY)
+        /// <summary>Ray against the HUD panel rectangle.</summary>
+        private static bool TryPanel(Vector3 aimPos, Vector3 aimDir, out float pixelX, out float pixelY, out float hitDistance)
         {
             pixelX = 0;
             pixelY = 0;
+            hitDistance = 0f;
 
             int width = GamePixels("GraphicsWidth");
             int height = GamePixels("GraphicsHeight");
@@ -136,7 +169,70 @@ namespace BarotraumaVR
 
             pixelX = u * (width - 1);
             pixelY = v * (height - 1);
+            hitDistance = t;
             return true;
+        }
+
+        /// <summary>Laser beam follows aim ray; hits hum gently.</summary>
+        private static void UpdateLaser(Vector3 aimPos, Vector3 aimDir, int hand, bool interactive, bool hit, float hitDistance)
+        {
+            bool enabled = VrSettings.LaserEnabled;
+            // 2D beam always on, brighter on interactives.
+            bool stereo3d = Vr3D.StereoActive;
+            bool lightBeam = hit && !stereo3d;
+            float intensity = interactive ? 1f : (lightBeam || VrSettings.LaserAlwaysVisible ? 0.3f : 0f);
+            if (!enabled)
+                intensity = 0f;
+            if (intensity > 0f)
+            {
+                float length = hit ? hitDistance : 5f;
+                XrBridge.bvr_xr_set_laser(aimPos.X, aimPos.Y, aimPos.Z, aimDir.X, aimDir.Y, aimDir.Z, length, intensity);
+            }
+            else
+            {
+                XrBridge.bvr_xr_set_laser(0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f);
+            }
+
+            // Short blip on entering interactives.
+            if (interactive && !wasInteractive && VrSettings.HapticsEnabled)
+            {
+                XrBridge.bvr_xr_haptic(hand, 0.4f, 0.06f);
+            }
+            wasInteractive = interactive;
+        }
+
+        private static System.Reflection.PropertyInfo? mouseOnProp;
+        private static System.Reflection.PropertyInfo? controlledProp;
+        private static System.Reflection.PropertyInfo? focusedItemProp;
+        private static bool mouseOnSearched;
+        private static bool wasInteractive;
+
+        /// <summary>True over GUI components or game-targeted items.</summary>
+        private static bool MouseHasGui()
+        {
+            try
+            {
+                if (!mouseOnSearched)
+                {
+                    mouseOnSearched = true;
+                    mouseOnProp = VRManager.FindType("Barotrauma.GUI")?.GetProperty("MouseOn",
+                        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    var character = VRManager.FindType("Barotrauma.Character");
+                    controlledProp = character?.GetProperty("Controlled",
+                        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    focusedItemProp = character?.GetProperty("FocusedItem",
+                        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                }
+                if (mouseOnProp?.GetValue(null) != null)
+                    return true;
+                // FocusedItem is the game's own targeting detection.
+                object? controlled = controlledProp?.GetValue(null);
+                return controlled != null && focusedItemProp?.GetValue(controlled) != null;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static int GamePixels(string property)

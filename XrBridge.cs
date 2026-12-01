@@ -3,10 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace BarotraumaVR
 {
-    /// <summary>
-    /// P/Invoke wrapper for BarotraumaVR.XrBridge native DLL.
-    /// Manages OpenXR session lifecycle and frame submission.
-    /// </summary>
+    /// <summary>P/Invoke wrapper for the native OpenXR bridge.</summary>
     public static class XrBridge
     {
         private const string DllName = "BarotraumaVR.XrBridge.dll";
@@ -70,10 +67,7 @@ namespace BarotraumaVR
             public uint ApiMinor;
         }
 
-        /// <summary>
-        /// How the picture is presented, matches native BvrLayout.
-        /// mode 0: 2D panorama sphere. mode 1: per-eye 3D images, HUD on a flat panel.
-        /// </summary>
+        /// <summary>Presentation mode, matches native BvrLayout.</summary>
         [StructLayout(LayoutKind.Sequential)]
         public struct Layout
         {
@@ -153,14 +147,11 @@ namespace BarotraumaVR
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int bvr_xr_overlay_hud(int eyeIndex);
 
-        /// <summary>
-        /// Phase 2.3: Submit separate textures for left and right eye.
-        /// </summary>
+        /// <summary>Submit separate per-eye textures.</summary>
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int bvr_xr_submit_stereo(IntPtr leftEyeTexture, IntPtr rightEyeTexture);
 
-        // Returns ID3D11Texture2D* for this frame. Do not call in the same frame as bvr_xr_submit:
-        // that function acquires the same swapchain image itself.
+        // Returns this frame's texture; mutually exclusive with submit.
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr bvr_xr_acquire_swapchain(int eyeIndex);
 
@@ -184,13 +175,17 @@ namespace BarotraumaVR
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         public static extern void bvr_xr_haptic(int hand, float amplitude, float seconds);
 
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void bvr_xr_set_laser(float ox, float oy, float oz, float dx, float dy, float dz, float length, float intensity);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int bvr_xr_overlay_laser(int eyeIndex);
+
         #endregion
 
         #region Helper methods
 
-        /// <summary>
-        /// Drain and return the native bridge's log buffer.
-        /// </summary>
+        /// <summary>Drain the native log buffer.</summary>
         public static string GetLog()
         {
             var buf = new System.Text.StringBuilder(16384);
@@ -198,9 +193,7 @@ namespace BarotraumaVR
             return buf.ToString();
         }
 
-        /// <summary>
-        /// Initialize OpenXR with error reporting.
-        /// </summary>
+        /// <summary>Initialize OpenXR with error reporting.</summary>
         public static bool Initialize(IntPtr gameTexture, out string error)
         {
             var errorBuf = new System.Text.StringBuilder(512);

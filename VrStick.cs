@@ -3,10 +3,7 @@ using System.Reflection;
 
 namespace BarotraumaVR
 {
-    /// <summary>
-    /// Left thumbstick stands in for the movement keys. Sideways walks,
-    /// up and down climb or swim, and pressing the stick runs.
-    /// </summary>
+    /// <summary>Left stick emulates movement keys; click runs.</summary>
     public static class VrStick
     {
         private const float Deadzone = 0.4f;
@@ -17,7 +14,7 @@ namespace BarotraumaVR
         private static FieldInfo? hitField;
         private static FieldInfo? hitQueueField;
         private static int up = -1, down = -1, left = -1, right = -1, run = -1, health = -1;
-        private static int ragdoll = -1, crouch = -1, use = -1, drop = -1, deselect = -1;
+        private static int ragdoll = -1, crouch = -1, use = -1, drop = -1, deselect = -1, select = -1;
         private static bool logged;
         private static bool bWasDown;
         private static bool healthHit;
@@ -48,6 +45,7 @@ namespace BarotraumaVR
             use = Code("Use");
             drop = Code("DropItem");
             deselect = Code("Deselect");
+            select = Code("Select");
         }
 
         public static void Sample()
@@ -59,20 +57,6 @@ namespace BarotraumaVR
             var hands = input.Hands;
             if (hands == null || hands.Length < 1)
                 return;
-
-            bool bDown = (input.Buttons & 2) != 0;
-            healthHit = bDown && !bWasDown;
-            bWasDown = bDown;
-
-            yDown = (input.Buttons & 8) != 0;
-            yHit = yDown && !yWasDown;
-            yWasDown = yDown;
-            bool xButton = (input.Buttons & 4) != 0;
-            xHit = xButton && !xWasDown;
-            xWasDown = xButton;
-            bool dropping = hands.Length > 1 && hands[1].StickClick != 0;
-            dropHit = dropping && !dropWasDown;
-            dropWasDown = dropping;
 
             float x = hands[0].StickX;
             float y = hands[0].StickY;
@@ -100,31 +84,67 @@ namespace BarotraumaVR
 
         public static void SetState_Postfix(object __instance)
         {
-            // In Barotrauma 3D camera mode the emulated gamepad drives the
-            // character instead; vanilla movement keys would double the input.
+            // In 3D the emulated gamepad drives movement instead.
             if (!VRManager.IsVRActive || Vr3D.StereoActive || inputTypeField == null || heldField == null)
                 return;
 
             int type = Convert.ToInt32(inputTypeField.GetValue(__instance));
-            if (type == health && healthHit)
+            // Unified bindings, rebindable in mod settings.
+            bool hit =
+                (type == health && VrPad.Hit(VrPad.PadAction.Health)) ||
+                (type == use && VrPad.Hit(VrPad.PadAction.Use)) ||
+                (type == drop && VrPad.Hit(VrPad.PadAction.DropItem)) ||
+                (type == deselect && VrPad.Hit(VrPad.PadAction.Deselect)) ||
+                (type == select && VrPad.Hit(VrPad.PadAction.Select));
+            if (hit)
             {
                 hitField?.SetValue(__instance, true);
                 hitQueueField?.SetValue(__instance, true);
-                heldField.SetValue(__instance, true);
-                heldQueueField?.SetValue(__instance, true);
-                VRManager.Log("[BarotraumaVR] B opens treatment");
-                return;
-            }
-            if ((type == use && yHit) || (type == drop && dropHit) || (type == deselect && xHit))
-            {
-                hitField?.SetValue(__instance, true);
-                hitQueueField?.SetValue(__instance, true);
+                if (type == health)
+                {
+                    heldField.SetValue(__instance, true);
+                    heldQueueField?.SetValue(__instance, true);
+                    return;
+                }
             }
             if (!Held(type))
                 return;
 
             heldField.SetValue(__instance, true);
             heldQueueField?.SetValue(__instance, true);
+        }
+
+        private static System.Reflection.PropertyInfo? controlledProp;
+        private static System.Reflection.PropertyInfo? animControllerProp;
+        private static System.Reflection.PropertyInfo? isClimbingProp;
+        private static bool climbingSearched;
+        private static bool loggedClimb;
+
+        /// <summary>True while the controlled character climbs.</summary>
+        private static bool IsClimbing()
+        {
+            try
+            {
+                if (!climbingSearched)
+                {
+                    climbingSearched = true;
+                    var character = VRManager.FindType("Barotrauma.Character");
+                    controlledProp = character?.GetProperty("Controlled",
+                        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    animControllerProp = character?.GetProperty("AnimController",
+                        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                    if (animControllerProp != null)
+                        isClimbingProp = animControllerProp.PropertyType.GetProperty("IsClimbing",
+                            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                }
+                object controlled = controlledProp?.GetValue(null);
+                object anim = controlled == null ? null : animControllerProp?.GetValue(controlled);
+                return anim != null && isClimbingProp?.GetValue(anim) is bool c && c;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool Held(int type)
@@ -138,12 +158,28 @@ namespace BarotraumaVR
             float y = hands[0].StickY;
             if (type == left) return x < -Deadzone;
             if (type == right) return x > Deadzone;
-            if (type == up) return y > Deadzone;
-            if (type == down) return y < -Deadzone;
+            if (type == up || type == down)
+            {
+                // On a ladder the climb follows the gaze.
+                if (IsClimbing())
+                {
+                    if (!loggedClimb)
+                    {
+                        loggedClimb = true;
+                        VRManager.Log("[BarotraumaVR] Ladder climbing follows the gaze direction");
+                    }
+                    // Stick sign untrusted: strong vertical push climbs.
+                    if (MathF.Abs(y) <= Deadzone)
+                        return false;
+                    bool lookingUp = VrLayout.LastHeadDir.Y >= 0f;
+                    return type == up ? lookingUp : !lookingUp;
+                }
+                return type == up ? y > Deadzone : y < -Deadzone;
+            }
             if (type == run) return hands[0].StickClick != 0;
-            if (type == ragdoll) return hands[0].Squeeze >= 0.55f;
+            if (type == ragdoll) return VrPad.Down(VrPad.PadAction.Ragdoll);
             if (type == crouch) return hands[0].Trigger >= 0.55f;
-            if (type == use) return yDown;
+            if (type == use) return VrPad.Down(VrPad.PadAction.Use);
             return false;
         }
     }

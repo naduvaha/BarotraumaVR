@@ -4,21 +4,17 @@ using System.Numerics;
 namespace BarotraumaVR
 {
     /// <summary>
-    /// Where the VR picture lives around the player and how the HUD follows.
-    /// 2D: the window wraps a world-locked sphere arc in front of the recentered forward.
-    /// 3D: the HUD is a flat panel that lazily follows the head.
-    /// Angle conventions match the native shaders: a direction's yaw is
-    /// atan2(d.x, -d.z) (positive to the viewer's right), pitch is asin(d.y) (positive up).
+    /// VR layout: 2D sphere arc, 3D panel.
+    /// Yaw is atan2(d.x, -d.z), pitch asin(d.y), shader convention.
     /// </summary>
     internal static class VrLayout
     {
-        // The horizontal span of the window picture on the sphere. The vertical
-        // span follows the window aspect so pixels stay square in angle.
+        // Window horizontal span; vertical follows aspect.
         public static float ArcHorizontalDeg = 120f;
-        // HUD panel in 3D: metres in front of the head, degrees of horizontal span.
-        public static float PanelDistance = 1.5f;
+        // HUD panel: metres ahead, degrees span.
+        public static float PanelDistance = 0.85f;
         public static float PanelHorizontalDeg = 52f;
-        // The panel only starts following once the head leaves this dead zone.
+        // Panel follows outside this dead zone.
         public static float PanelDeadzoneDeg = 22f;
         public static float PanelFollowSpeed = 3.5f;
 
@@ -29,17 +25,20 @@ namespace BarotraumaVR
         private static long lastTicks;
         private static bool logged;
 
-        // Last pushed HUD panel in LOCAL space; VrPointer aims at the same rectangle.
+        // Last pushed HUD panel in LOCAL space.
         public static Vector3 PanelCenterPos { get; private set; }
         public static Vector3 PanelRightDir { get; private set; } = new Vector3(1f, 0f, 0f);
         public static Vector3 PanelUpDir { get; private set; } = new Vector3(0f, 1f, 0f);
         public static float PanelHalfWidth { get; private set; } = 0.7f;
         public static float PanelHalfHeight { get; private set; } = 0.4f;
 
-        /// <summary>Increments every recenter; Vr3D re-captures the camera reference then.</summary>
+        /// <summary>Raw head forward in LOCAL space.</summary>
+        public static Vector3 LastHeadDir { get; private set; } = new Vector3(0f, 0f, -1f);
+
+        /// <summary>Increments every recenter.</summary>
         public static int RecenterVersion { get; private set; }
 
-        /// <summary>Rotates LOCAL directions into the sphere frame (the native centerQ).</summary>
+        /// <summary>Rotates LOCAL directions into sphere frame.</summary>
         public static Quaternion Center => centerQ;
 
         public static void RequestRecenter()
@@ -53,7 +52,7 @@ namespace BarotraumaVR
             panelYawSet = false;
         }
 
-        /// <summary>Head forward in LOCAL space from an eye orientation quaternion.</summary>
+        /// <summary>Head forward LOCAL from eye quaternion.</summary>
         public static Vector3 Forward(XrBridge.Quat q)
         {
             var rot = new Quaternion(q.X, q.Y, q.Z, q.W);
@@ -65,7 +64,7 @@ namespace BarotraumaVR
             return Vector3.Transform(v, q);
         }
 
-        /// <summary>Shader convention: yaw = atan2(d.x, -d.z), positive to the right.</summary>
+        /// <summary>Yaw = atan2(d.x, -d.z), rightward positive.</summary>
         public static float YawOf(Vector3 d)
         {
             return MathF.Atan2(d.X, -d.Z);
@@ -77,16 +76,13 @@ namespace BarotraumaVR
             return MathF.Asin(y);
         }
 
-        /// <summary>Recentered head direction: head forward rotated into the sphere frame.</summary>
+        /// <summary>Recentered head direction in sphere frame.</summary>
         public static Vector3 RecenteredHeadDir(XrBridge.Quat headOrientation)
         {
             return Rotate(centerQ, Forward(headOrientation));
         }
 
-        /// <summary>
-        /// Recompute and push the layout to the bridge. Called once per frame after wait_frame.
-        /// Mode comes from Vr3D: 1 when Barotrauma 3D renders the eyes, 0 for the 2D panorama.
-        /// </summary>
+        /// <summary>Push layout to bridge once per frame.</summary>
         public static void Push(XrBridge.FrameInfo frame)
         {
             var views = frame.Views;
@@ -94,6 +90,7 @@ namespace BarotraumaVR
                 return;
 
             var headDir = Forward(views[0].Orientation);
+            LastHeadDir = headDir;
 
             if (recenterRequested)
             {
@@ -124,17 +121,14 @@ namespace BarotraumaVR
 
             if (mode == 1)
             {
-                UpdatePanel(frame, views, width, height, ref layout);
+                UpdatePanel(views, width, height, ref layout);
             }
 
             XrBridge.bvr_xr_set_layout(in layout);
         }
 
-        /// <summary>
-        /// The HUD panel hangs in front of the head in LOCAL space. It stays put while the
-        /// head is inside the dead zone and catches up smoothly outside it.
-        /// </summary>
-        private static void UpdatePanel(XrBridge.FrameInfo frame, XrBridge.View[] views, int width, int height, ref XrBridge.Layout layout)
+        /// <summary>HUD panel: dead-zone then smooth catch-up.</summary>
+        private static void UpdatePanel(XrBridge.View[] views, int width, int height, ref XrBridge.Layout layout)
         {
             var headPos = new Vector3(
                 (views[0].Position.X + views[1].Position.X) * 0.5f,
@@ -160,7 +154,7 @@ namespace BarotraumaVR
                     panelYaw += (rel - MathF.Sign(rel) * dead) * MathF.Min(1f, dt * PanelFollowSpeed);
             }
 
-            // Panel geometry in LOCAL space; yaw y direction is (sin y, 0, -cos y).
+            // Panel geometry in LOCAL space.
             var fwd = new Vector3(MathF.Sin(panelYaw), 0f, -MathF.Cos(panelYaw));
             var right = new Vector3(MathF.Cos(panelYaw), 0f, MathF.Sin(panelYaw));
             var center = headPos + fwd * PanelDistance;
@@ -199,7 +193,7 @@ namespace BarotraumaVR
             return value is int n ? n : 0;
         }
 
-        /// <summary>System.Numerics has no MathHelper; keep the conversion in one place.</summary>
+        /// <summary>System.Numerics lacks MathHelper conversion.</summary>
         internal static class MathHelper
         {
             public static float ToRadiansCompat(float degrees) => degrees * (MathF.PI / 180f);
