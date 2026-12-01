@@ -72,7 +72,10 @@ namespace BarotraumaVR
 
         private static void UpdateTransform_Postfix(object __instance)
         {
-            if (!VRManager.IsVRActive || MathF.Abs(Factor - 1f) < 0.001f)
+            // Never in Barotrauma 3D camera mode: there the camera belongs to the
+            // 3D renderer (its own zoom/position logic), and scaling the 2D
+            // matrices only corrupts the HUD and inventory drawn through them.
+            if (!VRManager.IsVRActive || Vr3D.StereoActive || MathF.Abs(Factor - 1f) < 0.001f)
                 return;
             try
             {
