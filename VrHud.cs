@@ -12,8 +12,9 @@ namespace BarotraumaVR
     {
         public static bool SkipWorld { get; set; }
 
-        /// <summary>Long-Y toggle: when false the HUD layer is neither captured nor overlaid.</summary>
-        public static bool UserVisible = true;
+        /// <summary>Long-Y toggle: when false the HUD layer is neither captured nor overlaid.
+        /// Hidden by default - long Y brings it up when needed.</summary>
+        public static bool UserVisible = false;
 
         private static Harmony? pendingHarmony;
         private static bool applied;

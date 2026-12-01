@@ -264,7 +264,8 @@ namespace BarotraumaVR
 
         /// <summary>
         /// After Draw3D: copy the left eye, render once more for the right eye, copy that too.
-        /// The second pass uses delta = 0 so both eyes show the same simulation instant.
+        /// The second pass reuses the same delta so both eyes sample the identical
+        /// interpolation instant - different deltas misalign the eyes vertically.
         /// </summary>
         private static void Draw3D_Postfix(object __instance, GraphicsDevice __0, double __1, bool __result)
         {
@@ -279,7 +280,7 @@ namespace BarotraumaVR
                     object? second = null;
                     try
                     {
-                        second = draw3DMethod!.Invoke(__instance, new object[] { __0, 0.0 });
+                        second = draw3DMethod!.Invoke(__instance, new object[] { __0, __1 });
                     }
                     catch (Exception ex)
                     {
