@@ -80,6 +80,7 @@ namespace BarotraumaVR
                     VrHud.Apply(harmonyInstance);
                     VrSuitVision.Apply(harmonyInstance);
                     Vr3D.Apply(harmonyInstance);
+                    VrZoom.Apply(harmonyInstance);
             }
         }
 
@@ -250,6 +251,7 @@ namespace BarotraumaVR
                 VrHud.Apply(harmonyInstance);
                 VrSuitVision.Apply(harmonyInstance);
                 Vr3D.Apply(harmonyInstance);
+                VrZoom.Apply(harmonyInstance);
             }
 
             isVRActive = true;
