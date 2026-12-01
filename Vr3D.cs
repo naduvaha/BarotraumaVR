@@ -477,7 +477,7 @@ namespace BarotraumaVR
                 if (MathF.Abs(sx) > 0.25f)
                 {
                     float dt = frame.PredictedDisplayPeriod > 0 ? frame.PredictedDisplayPeriod / 1e9f : 0.016f;
-                    stickYawDeg -= sx * 120f * dt;
+                    stickYawDeg += sx * 120f * dt;
                 }
             }
         }
@@ -516,9 +516,7 @@ namespace BarotraumaVR
             float yawH = VrLayout.MathHelper.ToDegreesCompat(VrLayout.YawOf(r));
             float pitchH = VrLayout.MathHelper.ToDegreesCompat(VrLayout.PitchOf(r));
 
-            // The head yaw enters with a negative sign: 3DMOD yaw degrees run
-            // counter to the OpenXR yaw direction measured by YawOf.
-            float yaw = baseYawDeg + stickYawDeg - yawH;
+            float yaw = baseYawDeg + stickYawDeg + yawH;
             float pitch = Math.Clamp(basePitchDeg + pitchH, -89f, 89f);
             yawField.SetValue(camera, yaw);
             pitchField.SetValue(camera, pitch);
