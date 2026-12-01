@@ -43,7 +43,12 @@ namespace BarotraumaVR
         private static bool eyePassActive;
         private static bool frameSubmitted;
         private static float eyeIpdHalf = 0.032f;
-        private static float viewXScale = 1f;
+        private static readonly float[] tanL = new float[2];
+        private static readonly float[] tanR = new float[2];
+        private static readonly float[] tanU = new float[2];
+        private static readonly float[] tanD = new float[2];
+        private static bool eyeFovValid;
+        private static float viewportAspect = 16f / 9f;
         private static bool aspectLogged;
 
         // Head look state
@@ -315,19 +320,50 @@ namespace BarotraumaVR
             if (!eyePassActive || currentEye < 0)
                 return;
 
+            int eye = currentEye;
             // The eye offset is along the camera's right direction, which in view
             // space is simply +X. Moving the eye right shows the world shifted left.
-            float sign = currentEye == 0 ? -1f : 1f;
-            // Row-vector convention: the original view transform applies first,
-            // then the X scale (horizontal FOV correction) and the eye translation.
-            var adjust = XnaMatrix.CreateScale(viewXScale, 1f, 1f) * XnaMatrix.CreateTranslation(-sign * eyeIpdHalf, 0f, 0f);
-            view = view * adjust;
+            float sign = eye == 0 ? -1f : 1f;
+            float tx = -sign * eyeIpdHalf;
 
-            if (!aspectLogged && viewXScale != 1f)
+            XnaMatrix adjust;
+            if (eyeFovValid && vertFovDeg > 30f)
             {
-                aspectLogged = true;
-                VRManager.Log($"[BarotraumaVR] 3D eye projection: horizontal FOV corrected x{viewXScale:0.00}, IPD {eyeIpdHalf * 2000f:0} mm");
+                // Exact per-eye frustum mapping. The eye FOV is asymmetric
+                // (optical center off-center), so a centered projection can never
+                // fuse: each eye needs its own scale + shear in view space.
+                // Derivation: x_ndc must equal (2*tanA - tanL - tanR)/(tanR - tanL)
+                // for the ray angle tanA = x/(-z); chaining through the render
+                // projection x_ndc = (a*u - b)/T0 gives a = 2*T0/Dx, b = T0*Sx/Dx.
+                float tv0 = MathF.Tan(MathHelper.ToRadians(vertFovDeg) * 0.5f);
+                float t0 = viewportAspect * tv0;
+                float sxv = tanR[eye] + tanL[eye];
+                float dxv = tanR[eye] - tanL[eye];
+                float syv = tanU[eye] + tanD[eye];
+                float dyv = tanU[eye] - tanD[eye];
+                float a = 2f * t0 / dxv;
+                float b = t0 * sxv / dxv;
+                float c = 2f * tv0 / dyv;
+                float d = tv0 * syv / dyv;
+                // Row-vector convention: x' = a*x + b*z + tx, y' = c*y + d*z, z' = z.
+                adjust = new XnaMatrix(
+                    a, 0f, 0f, 0f,
+                    0f, c, 0f, 0f,
+                    b, d, 1f, 0f,
+                    tx, 0f, 0f, 1f);
+                if (!aspectLogged)
+                {
+                    aspectLogged = true;
+                    VRManager.Log($"[BarotraumaVR] 3D eye projection: per-eye asymmetric frustum, x{a:0.00}/{c:0.00} shear {b:0.00}/{d:0.00}, IPD {eyeIpdHalf * 2000f:0} mm");
+                }
             }
+            else
+            {
+                adjust = XnaMatrix.CreateTranslation(tx, 0f, 0f);
+            }
+            // Row-vector convention: the original view transform applies first,
+            // then the frustum correction and the eye translation.
+            view = view * adjust;
         }
 
         /// <summary>
@@ -413,24 +449,24 @@ namespace BarotraumaVR
             {
                 vfov += views[i].FieldOfView.Up - views[i].FieldOfView.Down;
                 hfov += views[i].FieldOfView.Right - views[i].FieldOfView.Left;
+                tanL[i] = MathF.Tan(views[i].FieldOfView.Left);
+                tanR[i] = MathF.Tan(views[i].FieldOfView.Right);
+                tanU[i] = MathF.Tan(views[i].FieldOfView.Up);
+                tanD[i] = MathF.Tan(views[i].FieldOfView.Down);
+                eyeFovValid = true;
             }
             vfov *= 0.5f;
             hfov *= 0.5f;
             vertFovDeg = VrLayout.MathHelper.ToDegreesCompat(vfov);
 
             // Normalized texture coordinates survive the stretch-copy into the eye
-            // texture, so geometry is fixed purely by the NDC mapping. The projection
-            // keeps the monitor aspect a; scaling view-space X by s narrows the wide
-            // monitor horizontal FOV back to the eye's: s = a * tan(V/2) / tan(H/2).
+            // texture, so geometry is fixed purely by the NDC mapping. The render
+            // projection keeps the monitor aspect: vertical base Tv = tan(V/2),
+            // horizontal base T = aspect * Tv. The per-eye shear matrix in
+            // SampleCamera_Postfix maps that onto each eye's asymmetric FOV exactly.
             int width = GamePixels("GraphicsWidth");
             int height = GamePixels("GraphicsHeight");
-            float viewportAspect = width > 0 && height > 0 ? (float)width / height : 16f / 9f;
-            float tanH = MathF.Tan(hfov * 0.5f);
-            if (tanH > 0.0001f && vfov > 0.1f)
-            {
-                float scale = viewportAspect * MathF.Tan(vfov * 0.5f) / tanH;
-                viewXScale = Math.Clamp(scale, 0.6f, 2.5f);
-            }
+            viewportAspect = width > 0 && height > 0 ? (float)width / height : 16f / 9f;
 
             // Smooth turn: the right stick adds yaw on top of the head.
             XrBridge.bvr_xr_get_input(out var input);
@@ -480,7 +516,9 @@ namespace BarotraumaVR
             float yawH = VrLayout.MathHelper.ToDegreesCompat(VrLayout.YawOf(r));
             float pitchH = VrLayout.MathHelper.ToDegreesCompat(VrLayout.PitchOf(r));
 
-            float yaw = baseYawDeg + stickYawDeg + yawH;
+            // The head yaw enters with a negative sign: 3DMOD yaw degrees run
+            // counter to the OpenXR yaw direction measured by YawOf.
+            float yaw = baseYawDeg + stickYawDeg - yawH;
             float pitch = Math.Clamp(basePitchDeg + pitchH, -89f, 89f);
             yawField.SetValue(camera, yaw);
             pitchField.SetValue(camera, pitch);
